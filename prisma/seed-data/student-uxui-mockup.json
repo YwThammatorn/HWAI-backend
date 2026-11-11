@@ -6,7 +6,6 @@
       "studentId": "66010102",
       "name": "กมลชนก ศรีวิไล",
       "email": "66010102@kmitl.ac.th",
-      "sequenceNumber": 1,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -15,7 +14,6 @@
       "studentId": "66010103",
       "name": "ปกรณ์ วงศ์ทอง",
       "email": "66010103@kmitl.ac.th",
-      "sequenceNumber": 2,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -24,7 +22,6 @@
       "studentId": "66010104",
       "name": "พิมพ์ชนก ทองใบ",
       "email": "66010104@kmitl.ac.th",
-      "sequenceNumber": 3,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -33,7 +30,6 @@
       "studentId": "66010106",
       "name": "ชลธิชา วัฒนชัย",
       "email": "66010106@kmitl.ac.th",
-      "sequenceNumber": 4,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -42,7 +38,6 @@
       "studentId": "67010201",
       "name": "พงศกร เพชรรัตน์",
       "email": "67010201@kmitl.ac.th",
-      "sequenceNumber": 5,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -51,7 +46,6 @@
       "studentId": "67010202",
       "name": "ปาริชาต ดอกไม้",
       "email": "67010202@kmitl.ac.th",
-      "sequenceNumber": 6,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -60,7 +54,6 @@
       "studentId": "67010203",
       "name": "อภิสิทธิ์ ทองคำ",
       "email": "67010203@kmitl.ac.th",
-      "sequenceNumber": 7,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -69,7 +62,6 @@
       "studentId": "67010205",
       "name": "สุรชัย มีสุข",
       "email": "67010205@kmitl.ac.th",
-      "sequenceNumber": 8,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -78,7 +70,6 @@
       "studentId": "68020201",
       "name": "นภัสสร เพ็ชรสุวรรณ",
       "email": "68020201@kmitl.ac.th",
-      "sequenceNumber": 9,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -87,7 +78,6 @@
       "studentId": "68020202",
       "name": "เมธัส ประเสริฐสุข",
       "email": "68020202@kmitl.ac.th",
-      "sequenceNumber": 10,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -96,7 +86,6 @@
       "studentId": "68020203",
       "name": "ฐิติมา ปัญญาดี",
       "email": "68020203@kmitl.ac.th",
-      "sequenceNumber": 11,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -105,7 +94,6 @@
       "studentId": "68020204",
       "name": "จักรพันธ์ คำแสน",
       "email": "68020204@kmitl.ac.th",
-      "sequenceNumber": 12,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -114,7 +102,6 @@
       "studentId": "69070101",
       "name": "สมชาย ใจดี",
       "email": "69070101@kmitl.ac.th",
-      "sequenceNumber": 13,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -123,7 +110,6 @@
       "studentId": "69070102",
       "name": "สุดา วงษ์สา",
       "email": "69070102@kmitl.ac.th",
-      "sequenceNumber": 14,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -132,7 +118,6 @@
       "studentId": "69070201",
       "name": "ศุภชัย บัวทอง",
       "email": "69070201@kmitl.ac.th",
-      "sequenceNumber": 15,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -141,7 +126,6 @@
       "studentId": "69070203",
       "name": "คณิน พึ่งบุญ",
       "email": "69070203@kmitl.ac.th",
-      "sequenceNumber": 16,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -150,7 +134,6 @@
       "studentId": "69070206",
       "name": "สุพัตรา บุญมา",
       "email": "69070206@kmitl.ac.th",
-      "sequenceNumber": 17,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -159,7 +142,6 @@
       "studentId": "69070208",
       "name": "วิภาวี ศรีทอง",
       "email": "69070208@kmitl.ac.th",
-      "sequenceNumber": 18,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -168,7 +150,6 @@
       "studentId": "69070212",
       "name": "ญาดา พิมสอน",
       "email": "69070212@kmitl.ac.th",
-      "sequenceNumber": 19,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -177,7 +158,6 @@
       "studentId": "69070214",
       "name": "ธีรภัทร จันทร์เพ็ญ",
       "email": "69070214@kmitl.ac.th",
-      "sequenceNumber": 20,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -186,7 +166,6 @@
       "studentId": "69070216",
       "name": "ปุณณวิช ศรีวงศ์",
       "email": "69070216@kmitl.ac.th",
-      "sequenceNumber": 21,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -195,7 +174,6 @@
       "studentId": "69070219",
       "name": "ศิริพร ใจเย็น",
       "email": "69070219@kmitl.ac.th",
-      "sequenceNumber": 22,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -204,7 +182,6 @@
       "studentId": "69070221",
       "name": "พิมพ์ชนก แซ่ลิ้ม",
       "email": "69070221@kmitl.ac.th",
-      "sequenceNumber": 23,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -213,7 +190,6 @@
       "studentId": "69070224",
       "name": "ปิยธิดา ทองคำ",
       "email": "69070224@kmitl.ac.th",
-      "sequenceNumber": 24,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -222,7 +198,6 @@
       "studentId": "69070226",
       "name": "กัญญาวีร์ อัครพงษ์",
       "email": "69070226@kmitl.ac.th",
-      "sequenceNumber": 25,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -231,7 +206,6 @@
       "studentId": "69070228",
       "name": "นลินี บุญเลิศ",
       "email": "69070228@kmitl.ac.th",
-      "sequenceNumber": 26,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -240,7 +214,6 @@
       "studentId": "69070231",
       "name": "สุภาพร ดวงจันทร์",
       "email": "69070231@kmitl.ac.th",
-      "sequenceNumber": 27,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -249,7 +222,6 @@
       "studentId": "69070233",
       "name": "อรอุมา ชัยมงคล",
       "email": "69070233@kmitl.ac.th",
-      "sequenceNumber": 28,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -258,7 +230,6 @@
       "studentId": "69070236",
       "name": "วารุณี บุญมี",
       "email": "69070236@kmitl.ac.th",
-      "sequenceNumber": 29,
       "enrollmentStatus": "enrolled"
     },
     {
@@ -267,7 +238,6 @@
       "studentId": "69070238",
       "name": "ณัฐริกา เพชรรัตน์",
       "email": "69070238@kmitl.ac.th",
-      "sequenceNumber": 30,
       "enrollmentStatus": "enrolled"
     }
   ],
@@ -510,7 +480,6 @@
       "aiScore": 91,
       "instructorScore": 90,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -533,7 +502,6 @@
       "aiScore": 87,
       "instructorScore": 92,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -556,7 +524,6 @@
       "aiScore": 69,
       "instructorScore": 67,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -579,7 +546,6 @@
       "aiScore": 57,
       "instructorScore": 57,
       "instructorComment": "แนวคิดดี แต่ Component ยังไม่สม่ำเสมอระหว่างหน้า และ Prototype ขาดการเชื่อมบางจุด ลองรวม Style ให้เป็นชุดเดียวก่อนส่งรอบหน้า",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -602,7 +568,6 @@
       "aiScore": 48,
       "instructorScore": 52,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -625,7 +590,6 @@
       "aiScore": 47,
       "instructorScore": 48,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -648,7 +612,6 @@
       "aiScore": 88,
       "instructorScore": 85,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -671,7 +634,6 @@
       "aiScore": 48,
       "instructorScore": 48,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -694,7 +656,6 @@
       "aiScore": 78,
       "instructorScore": 72,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -717,7 +678,6 @@
       "aiScore": 77,
       "instructorScore": 77,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -740,7 +700,6 @@
       "aiScore": 52,
       "instructorScore": 53,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -763,7 +722,6 @@
       "aiScore": 88,
       "instructorScore": 87,
       "instructorComment": "Flow ครบและ Design System เป็นระบบดี ควรเพิ่ม Contrast ของตัวอักษรรอง และตรวจ Dead End ในหน้าตั้งค่า",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -786,7 +744,6 @@
       "aiScore": 85,
       "instructorScore": 85,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -809,7 +766,6 @@
       "aiScore": 47,
       "instructorScore": 48,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -832,7 +788,6 @@
       "aiScore": 91,
       "instructorScore": 90,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -855,7 +810,6 @@
       "aiScore": 89,
       "instructorScore": 85,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -878,7 +832,6 @@
       "aiScore": 89,
       "instructorScore": 90,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -901,7 +854,6 @@
       "aiScore": 74,
       "instructorScore": 77,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -924,7 +876,6 @@
       "aiScore": 80,
       "instructorScore": 85,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -947,7 +898,6 @@
       "aiScore": 87,
       "instructorScore": 90,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -970,7 +920,6 @@
       "aiScore": 85,
       "instructorScore": 85,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -993,7 +942,6 @@
       "aiScore": 67,
       "instructorScore": 67,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -1016,7 +964,6 @@
       "aiScore": 66,
       "instructorScore": 62,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -1039,7 +986,6 @@
       "aiScore": 76,
       "instructorScore": 80,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -1062,7 +1008,6 @@
       "aiScore": 97,
       "instructorScore": 90,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -1085,7 +1030,6 @@
       "aiScore": 54,
       "instructorScore": 53,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {
@@ -1108,7 +1052,6 @@
       "aiScore": 71,
       "instructorScore": 67,
       "instructorComment": "",
-      "externalUseConsent": true,
       "status": "graded",
       "updatedAt": "2026-10-05T10:00:00.000Z",
       "criterionScores": {

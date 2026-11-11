@@ -67,6 +67,7 @@ export async function removeKind(tx: Tx, kind: Kind, userId: string) {
     await tx.sectionRole.deleteMany({ where: { userId, role: { in: ["teacher", "coTeacher"] } } });
   } else {
     await tx.student.delete({ where: { userId } });
+    await tx.gradingAssignment.deleteMany({ where: { taUserId: userId } }); // a TA's grading assignments go with the roles
     await tx.sectionRole.deleteMany({ where: { userId, role: "ta" } });
   }
   const left = await tx.user.findUnique({

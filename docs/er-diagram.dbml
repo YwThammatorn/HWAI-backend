@@ -1,19 +1,38 @@
 // HWAI — ER diagram (PostgreSQL), for https://dbdiagram.io
 //
-// Source: prisma/schema.prisma + prisma/migrations up to 20261114100000_assignment_late_policy.
+// Source: prisma/schema.prisma + prisma/migrations up to 20261124100000_snapshot_as_figma_json.
 // Table / column / enum names are the real PostgreSQL ones (@@map / @map), not the Prisma model names.
 //
 // Conventions:
 // - ids are text; Prisma fills uuid() on the client, so there is no database default on id.
 // - updated_at is set by Prisma (@updatedAt) on every write; the database has no default for it.
-// - Every FK is ON UPDATE CASCADE (Prisma's default); ON DELETE is shown per ref.
-// - jsonb columns hold JSON documents on purpose (not normalised); each has a note saying what is inside.
-// - What DBML cannot express (CHECK constraints, partial / expression indexes) is written in each
-//   table's Note.
+// - Every FK is ON UPDATE CASCADE (Prisma's default); ON DELETE is shown per ref (cascade / set null / restrict).
+// - jsonb columns are kept only where a document is the right shape (late_policy, rubric_library_entries.criteria,
+//   audit_logs before/after); everything that used to be JSON with a fixed shape is now rows (see the notes
+//   marked "ความเห็นอาจารย์ที่ปรึกษา").
+// - What DBML cannot express (CHECK constraints, partial / expression indexes, views) is written in each
+//   table's Note, or in the Project Note for the views.
+//
+// Advisor comments (ความเห็นอาจารย์ที่ปรึกษา), as referred to in the table notes:
+//   ข้อ 1  JSON หลายก้อน -> เป็นตาราง   ข้อ 2  ประวัติการแก้คะแนน   ข้อ 3  เวอร์ชันของ rubric
+//   ข้อ 4  TA / audit log / snapshot / ไฟล์   ข้อ 5  กำหนดส่งเป็นวันเวลา (due_at)
 
 Project HWAI {
   database_type: 'PostgreSQL'
-  Note: 'HWAI — AI-assisted grading for KMITL Computer Engineering. Schema as of migration 20261114100000_assignment_late_policy.'
+  Note: '''
+  HWAI — AI-assisted grading for KMITL Computer Engineering. Schema as of migration 20261124100000_snapshot_as_figma_json.
+
+  VIEWS (migration 20261123130000_analysis_views — DBML draws no views, so they are listed here; they only read the tables above):
+
+  v_criterion_agreement — ความสอดคล้องของ AI กับอาจารย์ รายเกณฑ์ (จับคู่ criterion_scores source 'ai' กับ 'instructor' ของ submission และเกณฑ์เดียวกัน; รวมทุกเวอร์ชันของ rubric ตาม criterion_key)
+    columns: course_id, assignment_id, rubric_id, criterion_key, criterion_name (ชื่อจากเวอร์ชันล่าสุด), pairs (จำนวนคู่คะแนน), level_pairs (คู่ที่มี level ทั้งสองฝั่ง), exact_level_matches, exact_level_match_rate, mean_abs_diff_points, mean_abs_diff_levels
+
+  v_clo_attainment — ผลลัพธ์การเรียนรู้ (CLO) รายงาน: นักศึกษาที่ถูกตรวจในเกณฑ์ที่ผูกกับ CLO นั้น และกี่คนผ่าน (คะแนนอาจารย์รวมถึง clos.pass_threshold ของคะแนนเต็มของเกณฑ์เหล่านั้น; นับเฉพาะ submission ที่ status = graded)
+    columns: clo_id, course_id, clo_code, assignment_id, students, passed, pass_pct
+
+  v_clo_attainment_course — เหมือน v_clo_attainment แต่รวมทั้งรายวิชา (รวมคะแนนของนักศึกษาในเกณฑ์ของ CLO ข้ามทุกงาน)
+    columns: clo_id, course_id, clo_code, students, passed, pass_pct
+  '''
 }
 
 // ───────────────────────────── Enums ─────────────────────────────
@@ -49,13 +68,11 @@ Enum term {
   "1"
   "2"
   "3"
-  summer
 }
 
 Enum enrollment_status {
   enrolled
   withdrawn
-  "added-midterm"
 }
 
 Enum submission_file_type {
@@ -84,6 +101,26 @@ Enum section_role_type {
   teacher
   ta
   "co-teacher"
+}
+
+Enum attachment_kind {
+  file
+  image
+  link
+}
+
+Enum score_source {
+  ai
+  instructor
+}
+
+Enum score_change_source {
+  ai
+  instructor
+  csv_import
+  late_penalty
+  resubmission_reset
+  rubric_restart
 }
 
 // ───────────────────── หลักสูตรและวิชา ─────────────────────
@@ -159,6 +196,7 @@ Table clos {
   course_id text [not null]
   code text [not null, note: 'ซ้ำได้ — หน้า CLO อนุญาต']
   text text [not null]
+  pass_threshold "double precision" [not null, default: 0.6, note: 'นักศึกษาผ่าน CLO นี้เมื่อคะแนนในเกณฑ์ที่ผูกกับ CLO ถึงสัดส่วนนี้ของคะแนนเต็ม (0..1) — ใช้ใน views v_clo_attainment*']
   created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
   updated_at timestamptz [not null]
 
@@ -166,7 +204,10 @@ Table clos {
     course_id [name: 'clos_course_id_idx']
   }
 
-  Note: 'Course Learning Outcome ของแต่ละ section'
+  Note: '''
+  Course Learning Outcome ของแต่ละ section — เกณฑ์ของ rubric ผูกกับ CLO ผ่าน criterion_clos
+  CHECK clos_pass_threshold_check: pass_threshold >= 0 AND pass_threshold <= 1
+  '''
 }
 
 // ───────────────── บัญชีผู้ใช้และการเข้าระบบ ─────────────────
@@ -245,22 +286,51 @@ Table section_roles {
   '''
 }
 
+Table grading_assignments {
+  id text [pk]
+  course_id text [not null]
+  ta_user_id text [not null, note: 'TA (ผู้ใช้ที่มี section role = ta ในวิชานี้ — API เช็ค)']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (course_id, ta_user_id) [unique, name: 'grading_assignments_course_id_ta_user_id_key']
+    ta_user_id [name: 'grading_assignments_ta_user_id_idx']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 4: TA] งานที่ TA แต่ละคนตรวจในวิชาหนึ่ง
+  วิชาที่ TA ไม่มีแถวในตารางนี้ = ตรวจงานใดก็ได้; ถ้ามีแถว = ตรวจเฉพาะงานที่อยู่ใน grading_assignment_items
+  API เช็คว่าผู้ใช้เป็น TA ของวิชา และทุกงานเป็นของวิชานั้น; ลบ section role ของ TA = API ลบแถวนี้ด้วย
+  '''
+}
+
+Table grading_assignment_items {
+  grading_assignment_id text [not null]
+  assignment_id text [not null]
+
+  indexes {
+    (grading_assignment_id, assignment_id) [pk]
+    assignment_id [name: 'grading_assignment_items_assignment_id_idx']
+  }
+
+  Note: '[ความเห็นอาจารย์ที่ปรึกษา ข้อ 4: TA] งานแต่ละงานที่ TA ตรวจได้ (หนึ่งแถวต่อหนึ่งงาน)'
+}
+
 Table enrollments {
   id text [pk]
   course_id text [not null]
   student_id text [not null, note: 'FK ไป students.student_id']
-  sequence_number int [note: 'ลำดับในวิชา']
-  enrollment_status enrollment_status
+  enrollment_status enrollment_status [note: 'null = enrolled']
   created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
   updated_at timestamptz [not null]
 
   indexes {
     (course_id, student_id) [unique, name: 'enrollments_course_id_student_id_key']
-    (course_id, sequence_number) [unique, name: 'enrollments_course_id_sequence_number_key']
     student_id [name: 'enrollments_student_id_idx']
   }
 
-  Note: 'รายชื่อนักศึกษาใน section (ชื่อ/อีเมลอ่านจาก users ผ่าน students.user_id)'
+  Note: 'รายชื่อนักศึกษาใน section (ชื่อ/อีเมลอ่านจาก users ผ่าน students.user_id) — API เรียงตามรหัสนักศึกษา ไม่มีเลขลำดับในวิชา'
 }
 
 Table student_groups {
@@ -294,7 +364,7 @@ Table student_group_members {
   Note: 'สมาชิกทีม หนึ่งแถวต่อหนึ่งคน'
 }
 
-// ──────────────────── งาน คะแนน และ rubric ────────────────────
+// ──────────────────── งานและการส่งงาน ────────────────────
 
 Table grading_categories {
   id text [pk]
@@ -319,8 +389,7 @@ Table assignments {
   course_id text [not null]
   name text [not null]
   description text [not null, default: '']
-  attachments jsonb [note: 'AssignmentAttachment[]: ไฟล์/รูป/ลิงก์อ้างอิงของอาจารย์ (source "upload" เก็บ files.id ใน ref)']
-  due_date date [note: 'null สำหรับข้อสอบ']
+  due_at timestamptz [note: 'กำหนดส่ง ถึงระดับนาที (null สำหรับข้อสอบ) — ข้อมูลเดิมที่เป็นวันที่กลายเป็น 23:59:59 ของวันนั้นเวลาไทย']
   max_points "double precision" [not null]
   category_id text
   accepts_files boolean [not null, default: true]
@@ -330,7 +399,8 @@ Table assignments {
   grading_finalized boolean [not null, default: false, note: '"Finish & announce"']
   is_exam boolean [not null, default: false]
   grading_mode grading_mode [note: 'null = ยังไม่เลือก']
-  late_policy jsonb [note: 'นโยบายรับงานช้า: { closeDate, mode (none / perDay / tiers / flat), unit (percent / points), amount?, cap?, tiers? } — null = ปิดรับตอนครบกำหนด']
+  late_policy jsonb [note: 'ค่าปรับงานช้า: { mode (none / perDay / tiers / flat), unit (percent / points), amount?, cap?, tiers? } — ไม่มี closeDate (ย้ายไป late_close_at); null = ปิดรับตอนครบกำหนด']
+  late_close_at timestamptz [note: 'รับงานช้าได้ถึงเมื่อไหร่ — มีค่าก็ต่อเมื่อมี late_policy (และมี due_at)']
   rubric_restarted_at timestamptz [note: 'เวลาที่แก้ rubric หลังเริ่มตรวจแล้ว (คะแนนเดิมถูกล้าง รอตรวจใหม่) — null = ไม่มี']
   created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
   updated_at timestamptz [not null]
@@ -341,24 +411,34 @@ Table assignments {
   }
 
   Note: '''
-  งานของ section
+  งานของ section — ไฟล์/ลิงก์อ้างอิงของอาจารย์อยู่ในตาราง assignment_attachments (ไม่ใช่ jsonb แล้ว)
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 5] due_at / late_close_at เป็นวันเวลา (timestamptz) แทน due_date (date) และ closeDate ใน late_policy
   CHECK assignments_max_points_check: max_points > 0
   CHECK assignments_max_group_size_check: max_group_size IS NULL OR max_group_size BETWEEN 2 AND 20
+  CHECK assignments_late_policy_check: (late_policy IS NULL) = (late_close_at IS NULL) AND (late_policy IS NULL OR due_at IS NOT NULL)
   '''
 }
 
-Table rubrics {
+Table assignment_attachments {
   id text [pk]
   assignment_id text [not null]
+  client_id text [not null, note: 'id ที่ frontend ตั้งให้ไฟล์แนบ (ไม่ซ้ำภายในงาน)']
+  position int [not null, note: 'ลำดับที่แสดง เริ่มที่ 0']
+  kind attachment_kind [not null]
   name text [not null]
-  criteria jsonb [not null, note: 'RubricCriterion[] พร้อม levels ของแต่ละเกณฑ์']
-  ai_offsets jsonb [note: 'การปรับ AI จากหน้า Calibration: { [criterionId]: จำนวน level ที่เลื่อน }']
-  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
-  updated_at timestamptz [not null]
+  file_id text [note: 'ไฟล์ที่อัปโหลด → files.id (ลบไฟล์ที่ยังถูกใช้อยู่ไม่ได้)']
+  url text [note: 'ที่อยู่ของลิงก์']
 
   indexes {
-    assignment_id [name: 'rubrics_assignment_id_idx']
+    (assignment_id, client_id) [unique, name: 'assignment_attachments_assignment_id_client_id_key']
+    (assignment_id, position) [unique, name: 'assignment_attachments_assignment_id_position_key']
+    file_id [name: 'assignment_attachments_file_id_idx']
   }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1: jsonb → ตาราง, ข้อ 4: ไฟล์] เอกสารอ้างอิงของอาจารย์สำหรับงาน หนึ่งแถวต่อหนึ่งไฟล์/รูป/ลิงก์ (เดิมเป็น assignments.attachments jsonb)
+  CHECK assignment_attachments_target_check: (file_id IS NULL) <> (url IS NULL) AND position >= 0 — เป็นไฟล์ (file_id) หรือลิงก์ (url) อย่างใดอย่างหนึ่งพอดี
+  '''
 }
 
 Table submissions {
@@ -366,14 +446,10 @@ Table submissions {
   assignment_id text [not null]
   student_id text [not null, note: 'FK ไป students.student_id']
   submitted_at timestamptz [not null]
-  attachments jsonb [note: 'AssignmentAttachment[]: ไฟล์/ลิงก์ที่ส่ง']
-  ai_score "double precision"
-  instructor_score "double precision"
+  ai_score "double precision" [note: '= ผลรวม criterion_scores (source ai) เมื่อมี (server คำนวณ); งานไม่มี rubric = ค่าที่ส่งมา']
+  instructor_score "double precision" [note: '= ผลรวม criterion_scores (source instructor) เมื่อมี (server คำนวณ); งานสอบ / ไม่มี rubric = ค่าที่ส่งมา']
   instructor_comment text [not null, default: '']
-  criterion_comments jsonb [note: '{ [criterionId]: string }']
-  criterion_scores jsonb [note: '{ [criterionId]: number } — คะแนนสุดท้าย']
-  ai_criterion_scores jsonb [note: '{ [criterionId]: number } — คะแนนของ AI เอง']
-  external_use_consent boolean [not null, default: false]
+  rubric_version_id text [note: 'rubric เวอร์ชันที่ใช้ตรวจงานนี้ — null จนกว่าจะมีคะแนนรายเกณฑ์']
   status submission_status [not null, default: 'not_graded']
   group_id text [note: 'ไม่ใช่ FK: เก็บไว้แม้ทีมถูกยุบภายหลัง']
   created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
@@ -382,19 +458,171 @@ Table submissions {
   indexes {
     (assignment_id, student_id) [unique, name: 'submissions_assignment_id_student_id_key']
     student_id [name: 'submissions_student_id_idx']
+    rubric_version_id [name: 'submissions_rubric_version_id_idx']
   }
 
   Note: '''
   งานที่นักศึกษาหนึ่งคนส่งในงานหนึ่ง (งานกลุ่ม: สมาชิกทุกคนมีแถวของตัวเอง ใช้ group_id ร่วมกัน)
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1] คะแนน/ความเห็นรายเกณฑ์ย้ายไป criterion_scores, ไฟล์ที่ส่งไป submission_attachments, snapshot ไป submission_snapshots (เดิมเป็นคอลัมน์ jsonb ในตารางนี้) ส่วน late ใน API คำนวณจาก submitted_at เทียบ assignments.due_at ไม่ได้เก็บในตาราง
   CHECK submissions_scores_check: (ai_score IS NULL OR ai_score >= 0) AND (instructor_score IS NULL OR instructor_score >= 0)
   '''
+}
+
+Table submission_attachments {
+  id text [pk]
+  submission_id text [not null]
+  client_id text [not null, note: 'id ที่ frontend ตั้งให้ไฟล์แนบ (ไม่ซ้ำภายในงานที่ส่ง)']
+  position int [not null, note: 'ลำดับที่ส่ง เริ่มที่ 0']
+  kind attachment_kind [not null]
+  name text [not null]
+  file_id text [note: 'ไฟล์ที่อัปโหลด → files.id (ลบไฟล์ที่ยังถูกใช้อยู่ไม่ได้)']
+  url text [note: 'ที่อยู่ของลิงก์']
+
+  indexes {
+    (submission_id, client_id) [unique, name: 'submission_attachments_submission_id_client_id_key']
+    (submission_id, position) [unique, name: 'submission_attachments_submission_id_position_key']
+    file_id [name: 'submission_attachments_file_id_idx']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1: jsonb → ตาราง, ข้อ 4: ไฟล์] สิ่งที่นักศึกษาส่ง หนึ่งแถวต่อหนึ่งไฟล์/รูป/ลิงก์ ตามลำดับที่ส่ง (เดิมเป็น submissions.attachments jsonb)
+  CHECK submission_attachments_target_check: (file_id IS NULL) <> (url IS NULL) AND position >= 0 — เป็นไฟล์ (file_id) หรือลิงก์ (url) อย่างใดอย่างหนึ่งพอดี
+  '''
+}
+
+Table submission_snapshots {
+  submission_id text [pk, note: 'FK ไป submissions.id — หนึ่งงานที่ส่งมีได้หนึ่ง snapshot']
+  taken_at timestamptz [not null, note: 'เวลาที่เก็บ snapshot']
+  source_url text [note: 'ที่อยู่ของไฟล์ออกแบบต้นฉบับ (Figma ฯลฯ) ซึ่งอาจเปลี่ยนไปแล้ว']
+  document_file_id text [not null, note: 'ไฟล์ JSON ของทั้งไฟล์ Figma (application/json) เก็บใน bucket → files.id — ลบไฟล์นี้ไม่ได้ตราบที่ snapshot ยังอยู่']
+  figma_file_key text [note: 'file key ของ Figma']
+  figma_version text [note: 'version (หรือ lastModified) ที่ Figma รายงานตอนดึงไฟล์']
+
+  indexes {
+    document_file_id [name: 'submission_snapshots_document_file_id_idx']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 4: snapshot] สำเนาที่แช่แข็งของงาน Figma ที่ลิงก์มา ณ เวลาที่ส่ง (เดิมเป็น submissions.snapshot jsonb); ตรวจใหม่แล้วยังคงเดิม ส่งงานซ้ำแล้วล้าง
+  เก็บเป็น JSON ของทั้งไฟล์ Figma ในไฟล์เดียว (document_file_id → files) ไม่ใช่รูป; ตาราง snapshot_frames เก็บรายการ frame ที่ AI อ้างอิงได้
+  '''
+}
+
+Table snapshot_frames {
+  id text [pk]
+  submission_id text [not null, note: 'FK ไป submission_snapshots.submission_id']
+  frame_key text [not null, note: 'Figma node id ของ frame (หลักฐานของ AI ชี้มาที่ id นี้) ไม่ซ้ำภายใน snapshot']
+  position int [not null]
+  name text [not null]
+  width "double precision" [note: 'ความกว้างของ frame (null = ไม่ทราบ; ถ้ามีต้อง > 0)']
+  height "double precision" [note: 'ความสูงของ frame (null = ไม่ทราบ; ถ้ามีต้อง > 0)']
+
+  indexes {
+    (submission_id, frame_key) [unique, name: 'snapshot_frames_submission_id_frame_key_key']
+    (submission_id, position) [unique, name: 'snapshot_frames_submission_id_position_key']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1] หนึ่ง frame ใน snapshot (รายการที่ AI อ้างถึงได้ พร้อมขนาด) — เนื้อหาของ frame อยู่ใน JSON ของ snapshot ไม่ได้เก็บเป็นรูป
+  CHECK snapshot_frames_size_check: (width IS NULL OR width > 0) AND (height IS NULL OR height > 0)
+  '''
+}
+
+// ──────────────────── rubric (เวอร์ชันและเกณฑ์) ────────────────────
+
+Table rubrics {
+  id text [pk]
+  assignment_id text [not null]
+  name text [not null]
+  current_version_id text [note: 'เวอร์ชันที่ใช้ตั้งแต่ตอนนี้ — null เฉพาะ rubric ที่ยังไม่มีเกณฑ์']
+  source_rubric_id text [note: 'rubric ที่คัดลอกมา ("Use a rubric from before") — null เมื่อเขียนเองหรือต้นทางถูกลบ']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    assignment_id [name: 'rubrics_assignment_id_idx']
+    source_rubric_id [name: 'rubrics_source_rubric_id_idx']
+  }
+
+  Note: '''
+  rubric ของงาน — เกณฑ์อยู่ในตาราง rubric_versions → rubric_criteria → rubric_levels (เดิมเป็นคอลัมน์ criteria jsonb)
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 3] current_version_id ชี้เวอร์ชันที่ใช้อยู่ (ref วนกับ rubric_versions.rubric_id)
+  '''
+}
+
+Table rubric_versions {
+  id text [pk]
+  rubric_id text [not null]
+  version_no int [not null, note: 'เลขเวอร์ชัน เริ่มที่ 1']
+  created_by_user_id text [note: 'ผู้สร้างเวอร์ชัน — null เมื่อบัญชีถูกลบ']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (rubric_id, version_no) [unique, name: 'rubric_versions_rubric_id_version_no_key']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 3: เวอร์ชันของ rubric] rubric ตามกาลเวลา — เวอร์ชันที่เคยใช้ตรวจงานแล้วจะไม่ถูกแก้ แก้เกณฑ์ = สร้างเวอร์ชันใหม่ (rubrics.current_version_id ชี้เวอร์ชันที่ใช้); ก่อนมีการตรวจ แก้ในที่เดิมได้
+  CHECK rubric_versions_version_no_check: version_no >= 1
+  '''
+}
+
+Table rubric_criteria {
+  id text [pk]
+  rubric_version_id text [not null]
+  criterion_key text [not null, note: 'id ของเกณฑ์ที่ frontend ใช้ (RubricCriterion.id) — ไม่ซ้ำภายในเวอร์ชัน และเท่ากันข้ามเวอร์ชันของ rubric เดียวกัน']
+  position int [not null]
+  name text [not null]
+  description text [not null, default: '']
+  max_points "double precision" [not null]
+  weight "double precision" [not null]
+
+  indexes {
+    (rubric_version_id, criterion_key) [unique, name: 'rubric_criteria_rubric_version_id_criterion_key_key']
+    (rubric_version_id, position) [unique, name: 'rubric_criteria_rubric_version_id_position_key']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1, ข้อ 3] หนึ่งเกณฑ์ของ rubric เวอร์ชันหนึ่ง (เดิมอยู่ใน rubrics.criteria jsonb)
+  CHECK rubric_criteria_values_check: position >= 0 AND max_points >= 0 AND weight >= 0
+  '''
+}
+
+Table rubric_levels {
+  id text [pk]
+  criterion_id text [not null]
+  position int [not null, note: 'ลำดับระดับ ดีที่สุดก่อน (0 = ดีที่สุด)']
+  label text [not null]
+  description text [not null, default: '']
+  points "double precision" [not null, note: 'คะแนนของระดับนี้ = max_points x (n-1-i)/(n-1) ปัดเศษ']
+
+  indexes {
+    (criterion_id, position) [unique, name: 'rubric_levels_criterion_id_position_key']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1] ระดับคะแนนของเกณฑ์ (เดิมซ้อนอยู่ใน rubrics.criteria jsonb)
+  CHECK rubric_levels_values_check: position >= 0 AND points >= 0
+  '''
+}
+
+Table criterion_clos {
+  criterion_id text [not null]
+  clo_id text [not null]
+
+  indexes {
+    (criterion_id, clo_id) [pk]
+    clo_id [name: 'criterion_clos_clo_id_idx']
+  }
+
+  Note: '[ความเห็นอาจารย์ที่ปรึกษา ข้อ 1] CLO ที่เกณฑ์หนึ่งวัด (cloIds ใน API) — ใช้คำนวณ views v_clo_attainment*'
 }
 
 Table rubric_library_entries {
   id text [pk]
   name text [not null]
   course_template_id text [note: 'null = ใช้ได้ทุกวิชา']
-  criteria jsonb [not null, note: 'RubricCriterion[] แบบเดียวกับ rubric แต่ไม่มีข้อมูลการตรวจ']
+  criteria jsonb [not null, note: 'RubricCriterion[] แบบเดียวกับ rubric แต่ไม่มีข้อมูลการตรวจ (ยังเป็น jsonb: เป็นแม่แบบสำเนาเก็บไว้ ไม่ได้ใช้ตรวจโดยตรง)']
   source_assignment_id text [note: 'ที่มา (provenance) เท่านั้น']
   created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
   updated_at timestamptz [not null]
@@ -406,14 +634,85 @@ Table rubric_library_entries {
   Note: 'คลัง rubric สำหรับใช้ซ้ำ ผูกกับวิชาในหลักสูตร'
 }
 
+// ──────────────────── คะแนนและประวัติ ────────────────────
+
+Table criterion_scores {
+  id text [pk]
+  submission_id text [not null]
+  criterion_id text [not null, note: 'เกณฑ์ (ของเวอร์ชันที่ตรวจ) → rubric_criteria.id']
+  source score_source [not null, note: 'ผู้ให้คะแนน: ai / instructor']
+  score "double precision" [note: 'คะแนนของเกณฑ์ — null เมื่อมีแต่ความเห็น/เหตุผล ยังไม่มีคะแนน']
+  level_index int [note: 'ระดับที่คะแนนตกอยู่ (0 = ดีที่สุด) server คำนวณ — null เมื่อเกณฑ์ไม่มีระดับ']
+  comment text [note: 'ความเห็นของอาจารย์ต่อเกณฑ์นี้ (source = instructor)']
+  reason text [note: 'เหตุผลที่ AI ให้คะแนน (source = ai) — นักศึกษาไม่เห็น']
+  updated_at timestamptz [not null]
+
+  indexes {
+    (submission_id, criterion_id, source) [unique, name: 'criterion_scores_submission_id_criterion_id_source_key']
+    criterion_id [name: 'criterion_scores_criterion_id_idx']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1: jsonb → ตาราง] คะแนนรายเกณฑ์ของแต่ละงานที่ส่ง แยกตามผู้ให้ (ai / instructor) — แทน submissions.criterion_scores, criterion_comments, ai_criterion_scores, ai_criterion_reasons (jsonb) และใช้เทียบ AI กับอาจารย์ใน v_criterion_agreement
+  ผลรวมที่ submissions.instructor_score / ai_score คือผลรวมของแถวเหล่านี้เมื่อมี
+  CHECK criterion_scores_values_check: (score IS NULL OR score >= 0) AND (level_index IS NULL OR level_index >= 0) AND (source = 'instructor' OR comment IS NULL) AND (source = 'ai' OR reason IS NULL) AND (score IS NOT NULL OR comment IS NOT NULL OR reason IS NOT NULL)
+  '''
+}
+
+Table ai_evidence_refs {
+  id text [pk]
+  criterion_score_id text [not null]
+  position int [not null]
+  frame_id text [not null, note: 'frame ของ snapshot ที่ AI ใช้เป็นหลักฐาน → snapshot_frames.id']
+  label text
+  box_x "double precision" [note: 'กรอบบน frame เป็นสัดส่วน 0..1 — ทั้งสี่ค่าเป็น null หรือมีครบ']
+  box_y "double precision"
+  box_w "double precision"
+  box_h "double precision"
+
+  indexes {
+    (criterion_score_id, position) [unique, name: 'ai_evidence_refs_criterion_score_id_position_key']
+    frame_id [name: 'ai_evidence_refs_frame_id_idx']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1, ข้อ 4: snapshot] หลักฐานที่ AI ใช้ให้คะแนน: ดูตรงไหนของงาน (frame ของ snapshot และกรอบบน frame) — แทน submissions.ai_evidence (jsonb)
+  CHECK ai_evidence_refs_box_check: position >= 0 AND (box_x, box_y, box_w, box_h ทั้งหมดเป็น NULL หรือทั้งหมดอยู่ระหว่าง 0 ถึง 1)
+  '''
+}
+
+Table score_changes {
+  id text [pk]
+  submission_id text [not null]
+  criterion_id text [note: 'เกณฑ์ที่คะแนนเปลี่ยน — null = คะแนนรวมของงานที่ส่ง, หรือเกณฑ์ถูกลบไปแล้ว']
+  criterion_key text [note: 'id ของเกณฑ์ที่ frontend ใช้ เก็บไว้แม้แถวเกณฑ์ถูกลบ']
+  source score_change_source [not null, note: 'สาเหตุ: ai / instructor / csv_import / late_penalty / resubmission_reset / rubric_restart']
+  changed_by_user_id text [note: 'ผู้แก้ — null เมื่อบัญชีถูกลบ หรือเป็นระบบ']
+  old_score "double precision"
+  new_score "double precision"
+  old_level int
+  new_level int
+  reason text
+  changed_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (submission_id, changed_at) [name: 'score_changes_submission_id_changed_at_idx']
+    criterion_id [name: 'score_changes_criterion_id_idx']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 2: ประวัติการแก้คะแนน] ประวัติทุกคะแนน (เพิ่มอย่างเดียว ไม่มี endpoint แก้/ลบ): ใครเปลี่ยนคะแนนอะไร จากอะไรเป็นอะไร เมื่อไหร่ — เขียนใน transaction เดียวกับการแก้
+  CHECK score_changes_values_check: (old_score IS NULL OR old_score >= 0) AND (new_score IS NULL OR new_score >= 0) AND (old_level IS NULL OR old_level >= 0) AND (new_level IS NULL OR new_level >= 0) AND (old_score IS DISTINCT FROM new_score OR old_level IS DISTINCT FROM new_level) — คะแนนไม่ติดลบ และการเปลี่ยนต้องเปลี่ยนอะไรสักอย่าง
+  '''
+}
+
 Table calibration_runs {
   id text [pk]
   assignment_id text [not null]
   sample_ids "text[]" [not null, note: 'งานตัวอย่าง: submission id หรือ key ของทีม (ไม่ใช่ FK)']
-  teacher_levels jsonb [not null, note: '{ [sampleId]: { [criterionId]: level } } — 0 = ดีที่สุด']
   completed_at timestamptz
-  applied_at timestamptz [note: 'เวลาที่กด "Use these values"']
-  applied_offsets jsonb [note: 'offsets ที่บันทึกลง rubrics.ai_offsets: { [criterionId]: number }']
+  blind boolean [note: 'blind test (ซ่อนผล AI ตอนอาจารย์ให้คะแนน) — null = ไม่ blind']
+  saw_ai boolean [note: 'อาจารย์เห็นผล AI ระหว่างให้คะแนน (ผลเทียบไม่ blind)']
   created_at timestamptz [not null, note: 'client เป็นผู้กำหนด (ไม่มี default)']
   updated_at timestamptz [not null]
 
@@ -421,21 +720,69 @@ Table calibration_runs {
     assignment_id [name: 'calibration_runs_assignment_id_idx']
   }
 
-  Note: 'การ calibrate AI: อาจารย์ตรวจตัวอย่างแบบ blind แล้วเทียบกับ AI ทีละเกณฑ์'
+  Note: 'การ calibrate AI: อาจารย์ตรวจตัวอย่างแบบ blind แล้วเทียบกับ AI ทีละเกณฑ์ — ระดับที่อาจารย์ให้อยู่ใน calibration_teacher_levels'
 }
 
-// ─────────────────────────── ไฟล์ ───────────────────────────
+Table calibration_teacher_levels {
+  run_id text [not null]
+  sample_key text [not null, note: 'submission id หรือ key ของทีม (งานกลุ่ม)']
+  criterion_id text [not null]
+  level_index int [not null, note: '0 = ดีที่สุด']
+
+  indexes {
+    (run_id, sample_key, criterion_id) [pk]
+    criterion_id [name: 'calibration_teacher_levels_criterion_id_idx']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 1: jsonb → ตาราง] ระดับที่อาจารย์ให้แต่ละตัวอย่างในแต่ละเกณฑ์ ของการ calibrate หนึ่งครั้ง (เดิมเป็น calibration_runs.teacher_levels jsonb)
+  CHECK calibration_teacher_levels_level_check: level_index >= 0
+  '''
+}
+
+// ─────────────────── ไฟล์และบันทึกกิจกรรม ───────────────────
 
 Table files {
-  id text [pk, note: 'attachment ที่ source = "upload" เก็บ id นี้เป็น ref; เสิร์ฟที่ GET /api/files/:id']
+  id text [pk, note: 'attachment ที่เป็นไฟล์อัปโหลดชี้มาที่ id นี้ (file_id); เสิร์ฟที่ GET /api/files/:id']
   name text [not null]
   mime_type text [not null]
   size int [not null]
-  data bytea [not null]
-  uploaded_by text [note: 'email ผู้อัปโหลด (ไม่ใช่ FK) — null สำหรับไฟล์ก่อนมีระบบ sign-in']
+  storage_key text [not null, unique, note: 'ตำแหน่งของไฟล์ใน bucket เช่น "files/<id>"']
+  uploaded_by_user_id text [note: 'ผู้อัปโหลด — เฉพาะเขา (หรือ admin) ลบได้; null สำหรับไฟล์ก่อนมีระบบ sign-in หรือเมื่อบัญชีถูกลบ']
   created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
 
-  Note: 'ไฟล์ที่อัปโหลด (แนบในงานและในการส่งงาน) — ถูกอ้างจาก jsonb attachments ไม่มี FK'
+  indexes {
+    storage_key [unique, name: 'files_storage_key_key']
+  }
+
+  Note: '''
+  ข้อมูลของไฟล์ที่อัปโหลด — ตารางนี้เก็บแค่ metadata ส่วน bytes ของไฟล์อยู่ใน object storage แบบ S3-compatible (SeaweedFS) ที่ key = storage_key
+  ถูกอ้างจาก assignment_attachments, submission_attachments และ submission_snapshots (JSON ของ Figma) (FK ON DELETE RESTRICT: ไฟล์ที่ยังถูกใช้อยู่ลบไม่ได้)
+  '''
+}
+
+Table audit_logs {
+  id text [pk]
+  actor_user_id text [note: 'ผู้กระทำ — null เมื่อบัญชีถูกลบ']
+  action text [not null, note: '"<entity>.<verb>" เช่น assignment.announce, section_role.add, grading_assignment.update']
+  entity_type text [not null]
+  entity_id text
+  course_id text [note: 'ไม่ใช่ FK: เก็บประวัติของวิชาที่ถูกลบไว้']
+  before jsonb [note: 'ภาพข้อมูลก่อนเปลี่ยน ณ ขณะนั้น']
+  after jsonb [note: 'ภาพข้อมูลหลังเปลี่ยน ณ ขณะนั้น']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (entity_type, entity_id) [name: 'audit_logs_entity_type_entity_id_idx']
+    created_at [name: 'audit_logs_created_at_idx']
+    (course_id, created_at) [name: 'audit_logs_course_id_created_at_idx']
+    actor_user_id [name: 'audit_logs_actor_user_id_idx']
+  }
+
+  Note: '''
+  [ความเห็นอาจารย์ที่ปรึกษา ข้อ 4: audit log] บันทึกเหตุการณ์สำคัญ (เพิ่มอย่างเดียว): ใครทำอะไรกับอะไร และข้อมูลก่อน/หลังเป็นอย่างไร — เขียนใน transaction เดียวกับการเปลี่ยนแปลง
+  before / after เป็น jsonb เพราะเป็นภาพข้อมูล ณ เวลานั้นของหลายชนิดของข้อมูล
+  '''
 }
 
 // ─────────────────────────── Refs ───────────────────────────
@@ -448,9 +795,15 @@ Ref: users.id - admins.user_id [delete: cascade, update: cascade]
 Ref: users.id - teachers.user_id [delete: cascade, update: cascade]
 Ref: users.id - students.user_id [delete: cascade, update: cascade]
 Ref: sessions.user_id > users.id [delete: cascade, update: cascade]
+Ref: files.uploaded_by_user_id > users.id [delete: set null, update: cascade]
+Ref: audit_logs.actor_user_id > users.id [delete: set null, update: cascade]
 
 Ref: section_roles.course_id > courses.id [delete: cascade, update: cascade]
 Ref: section_roles.user_id > users.id [delete: cascade, update: cascade]
+Ref: grading_assignments.course_id > courses.id [delete: cascade, update: cascade]
+Ref: grading_assignments.ta_user_id > users.id [delete: cascade, update: cascade]
+Ref: grading_assignment_items.grading_assignment_id > grading_assignments.id [delete: cascade, update: cascade]
+Ref: grading_assignment_items.assignment_id > assignments.id [delete: cascade, update: cascade]
 Ref: enrollments.course_id > courses.id [delete: cascade, update: cascade]
 Ref: enrollments.student_id > students.student_id [delete: cascade, update: cascade]
 Ref: student_groups.assignment_id > assignments.id [delete: cascade, update: cascade]
@@ -461,12 +814,39 @@ Ref: student_group_members.student_id > students.student_id [delete: cascade, up
 Ref: grading_categories.course_id > courses.id [delete: cascade, update: cascade]
 Ref: assignments.course_id > courses.id [delete: cascade, update: cascade]
 Ref: assignments.category_id > grading_categories.id [delete: set null, update: cascade]
-Ref: rubrics.assignment_id > assignments.id [delete: cascade, update: cascade]
+Ref: assignment_attachments.assignment_id > assignments.id [delete: cascade, update: cascade]
+Ref: assignment_attachments.file_id > files.id [delete: restrict, update: cascade]
 Ref: submissions.assignment_id > assignments.id [delete: cascade, update: cascade]
 Ref: submissions.student_id > students.student_id [delete: cascade, update: cascade]
+Ref: submissions.rubric_version_id > rubric_versions.id [delete: set null, update: cascade]
+Ref: submission_attachments.submission_id > submissions.id [delete: cascade, update: cascade]
+Ref: submission_attachments.file_id > files.id [delete: restrict, update: cascade]
+Ref: submissions.id - submission_snapshots.submission_id [delete: cascade, update: cascade]
+Ref: snapshot_frames.submission_id > submission_snapshots.submission_id [delete: cascade, update: cascade]
+Ref: submission_snapshots.document_file_id > files.id [delete: restrict, update: cascade]
+
+Ref: rubrics.assignment_id > assignments.id [delete: cascade, update: cascade]
+Ref: rubrics.source_rubric_id > rubrics.id [delete: set null, update: cascade]
+Ref: rubrics.current_version_id > rubric_versions.id [delete: set null, update: cascade]
+Ref: rubric_versions.rubric_id > rubrics.id [delete: cascade, update: cascade]
+Ref: rubric_versions.created_by_user_id > users.id [delete: set null, update: cascade]
+Ref: rubric_criteria.rubric_version_id > rubric_versions.id [delete: cascade, update: cascade]
+Ref: rubric_levels.criterion_id > rubric_criteria.id [delete: cascade, update: cascade]
+Ref: criterion_clos.criterion_id > rubric_criteria.id [delete: cascade, update: cascade]
+Ref: criterion_clos.clo_id > clos.id [delete: cascade, update: cascade]
 Ref: rubric_library_entries.course_template_id > course_templates.id [delete: cascade, update: cascade]
 Ref: rubric_library_entries.source_assignment_id > assignments.id [delete: set null, update: cascade]
+
+Ref: criterion_scores.submission_id > submissions.id [delete: cascade, update: cascade]
+Ref: criterion_scores.criterion_id > rubric_criteria.id [delete: cascade, update: cascade]
+Ref: ai_evidence_refs.criterion_score_id > criterion_scores.id [delete: cascade, update: cascade]
+Ref: ai_evidence_refs.frame_id > snapshot_frames.id [delete: cascade, update: cascade]
+Ref: score_changes.submission_id > submissions.id [delete: cascade, update: cascade]
+Ref: score_changes.criterion_id > rubric_criteria.id [delete: set null, update: cascade]
+Ref: score_changes.changed_by_user_id > users.id [delete: set null, update: cascade]
 Ref: calibration_runs.assignment_id > assignments.id [delete: cascade, update: cascade]
+Ref: calibration_teacher_levels.run_id > calibration_runs.id [delete: cascade, update: cascade]
+Ref: calibration_teacher_levels.criterion_id > rubric_criteria.id [delete: cascade, update: cascade]
 
 // ───────────────────────── TableGroups ─────────────────────────
 
@@ -487,20 +867,41 @@ TableGroup "บัญชีผู้ใช้และการเข้าร�
 
 TableGroup "roster และทีม" {
   section_roles
+  grading_assignments
+  grading_assignment_items
   enrollments
   student_groups
   student_group_members
 }
 
-TableGroup "งาน คะแนน และ rubric" {
+TableGroup "งานและการส่งงาน" {
   grading_categories
   assignments
-  rubrics
+  assignment_attachments
   submissions
-  rubric_library_entries
-  calibration_runs
+  submission_attachments
+  submission_snapshots
+  snapshot_frames
 }
 
-TableGroup "ไฟล์" {
+TableGroup "rubric (เวอร์ชันและเกณฑ์)" {
+  rubrics
+  rubric_versions
+  rubric_criteria
+  rubric_levels
+  criterion_clos
+  rubric_library_entries
+}
+
+TableGroup "คะแนนและประวัติ" {
+  criterion_scores
+  ai_evidence_refs
+  score_changes
+  calibration_runs
+  calibration_teacher_levels
+}
+
+TableGroup "ไฟล์และบันทึกกิจกรรม" {
   files
+  audit_logs
 }

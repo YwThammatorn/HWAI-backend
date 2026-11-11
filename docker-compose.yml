@@ -11,5 +11,19 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  # Object storage for uploaded files: SeaweedFS with its S3 API on :8333. Copy seaweedfs-s3.example.json to
+  # seaweedfs-s3.json, put your own access key and secret in it, and use the same two values as S3_ACCESS_KEY /
+  # S3_SECRET_KEY in .env (S3_ENDPOINT=http://localhost:8333). Any other S3-compatible store works too.
+  seaweedfs:
+    image: chrislusf/seaweedfs
+    restart: unless-stopped
+    command: server -s3 -dir=/data -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - "8333:8333"
+    volumes:
+      - seaweeddata:/data
+      - ./seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+
 volumes:
   pgdata:
+  seaweeddata:

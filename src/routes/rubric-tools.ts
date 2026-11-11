@@ -2,13 +2,14 @@
 // HWAI-frontend/src/lib/rubricLibrary.ts and src/lib/calibration.ts.
 import { Router } from "express";
 import { z } from "zod";
-import type { CalibrationRun, RubricLibraryEntry } from "../generated/prisma/client.js";
+import type { RubricLibraryEntry } from "../generated/prisma/client.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { HttpError, parse } from "../lib/http.js";
 import { courseOfAssignment, isStaffAnywhere, requireStaff, visibleCourses } from "../lib/access.js";
 import { principalOf } from "../lib/auth.js";
 import { criterionSchema } from "../lib/content.js";
+import { gradingRubricOf } from "../lib/rubrics.js";
 
 export const rubricToolsRouter = Router();
 
@@ -19,8 +20,6 @@ async function requireTeachingStaff(req: Parameters<typeof principalOf>[0]) {
 }
 
 const iso = (d: Date) => d.toISOString();
-const json = <T>(v: T | null | undefined) =>
-  v === undefined ? undefined : v === null ? Prisma.DbNull : (v as Prisma.InputJsonValue);
 
 // ── Rubric library ───────────────────────────────────────────────────────────
 
@@ -87,20 +86,26 @@ export const calibrationRunPut = z.object({
   sampleIds: z.array(z.string().min(1)),
   teacherLevels: levels,
   completedAt: z.iso.datetime().nullish(),
-  appliedAt: z.iso.datetime().nullish(),
-  appliedOffsets: z.record(z.string(), z.number()).nullish(),
+  blind: z.boolean().nullish(), // the blind-test switch; absent = not blind
+  sawAi: z.boolean().nullish(), // scored with the AI's level on screen
 });
 
-function toCalibrationRun(r: CalibrationRun) {
+/** `include` for a run: what the teacher gave each sample, per criterion (rows of calibration_teacher_levels). */
+const withLevels = { teacherLevels: { include: { criterion: { select: { criterionKey: true } } }, orderBy: { sampleKey: "asc" } } } as const;
+type RunRow = Prisma.CalibrationRunGetPayload<{ include: typeof withLevels }>;
+
+function toCalibrationRun(r: RunRow) {
+  const teacherLevels: Record<string, Record<string, number>> = {};
+  for (const l of r.teacherLevels) (teacherLevels[l.sampleKey] ??= {})[l.criterion.criterionKey] = l.levelIndex;
   return {
     id: r.id,
     assignmentId: r.assignmentId,
     createdAt: iso(r.createdAt),
     sampleIds: r.sampleIds,
-    teacherLevels: r.teacherLevels,
+    teacherLevels,
     ...(r.completedAt && { completedAt: iso(r.completedAt) }),
-    ...(r.appliedAt && { appliedAt: iso(r.appliedAt) }),
-    ...(r.appliedOffsets !== null && { appliedOffsets: r.appliedOffsets }),
+    ...(r.blind !== null && { blind: r.blind }),
+    ...(r.sawAi !== null && { sawAi: r.sawAi }),
   };
 }
 
@@ -110,26 +115,45 @@ rubricToolsRouter.get("/calibration-runs", async (req, res) => {
   const courseId = v === "all" ? undefined : { in: [...v.staff.keys()] };
   const rows = await prisma.calibrationRun.findMany({
     where: { ...(assignmentId && { assignmentId }), ...(courseId && { assignment: { courseId } }) },
+    include: withLevels,
     orderBy: { createdAt: "asc" },
   });
   res.json(rows.map(toCalibrationRun));
 });
 
 rubricToolsRouter.put("/calibration-runs/:id", async (req, res) => {
-  const { id: _ignored, teacherLevels, appliedOffsets, createdAt, completedAt, appliedAt, ...rest } = parse(calibrationRunPut, req.body);
+  const { id: _ignored, teacherLevels, createdAt, completedAt, ...rest } = parse(calibrationRunPut, req.body);
   const date = (v: string | null | undefined) => (v ? new Date(v) : null);
   const data = {
     ...rest,
-    teacherLevels: teacherLevels as Prisma.InputJsonValue,
-    appliedOffsets: json(appliedOffsets ?? null),
     createdAt: new Date(createdAt),
     completedAt: date(completedAt),
-    appliedAt: date(appliedAt),
+    // A PUT is the whole run: what isn't sent is cleared
+    blind: rest.blind ?? null,
+    sawAi: rest.sawAi ?? null,
   };
   const existed = await prisma.calibrationRun.findUnique({ where: { id: req.params.id }, select: { assignmentId: true } });
   await requireStaff(req, await courseOfAssignment(rest.assignmentId));
   if (existed && existed.assignmentId !== rest.assignmentId) await requireStaff(req, await courseOfAssignment(existed.assignmentId));
-  const row = await prisma.calibrationRun.upsert({ where: { id: req.params.id }, create: { id: req.params.id, ...data }, update: data });
+  const row = await prisma.$transaction(async (tx) => {
+    // the levels are given per criterion of the assignment's rubric: a criterion it does not have is a 400
+    const wanted = Object.values(teacherLevels).flatMap((per) => Object.keys(per));
+    let criteria = new Map<string, string>();
+    if (wanted.length > 0) {
+      const rubric = await gradingRubricOf(tx, rest.assignmentId);
+      if (!rubric) throw new HttpError(400, "This assignment has no rubric, so there are no criteria to give levels for");
+      criteria = new Map([...rubric.criteria].map(([key, c]) => [key, c.id]));
+      const unknown = [...new Set(wanted)].filter((k) => !criteria.has(k));
+      if (unknown.length > 0) throw new HttpError(400, `Unknown criterion: ${unknown.join(", ")}`);
+    }
+    await tx.calibrationRun.upsert({ where: { id: req.params.id }, create: { id: req.params.id, ...data }, update: data });
+    await tx.calibrationTeacherLevel.deleteMany({ where: { runId: req.params.id } });
+    const rows = Object.entries(teacherLevels).flatMap(([sampleKey, per]) =>
+      Object.entries(per).map(([key, levelIndex]) => ({ runId: req.params.id, sampleKey, criterionId: criteria.get(key) as string, levelIndex })),
+    );
+    if (rows.length > 0) await tx.calibrationTeacherLevel.createMany({ data: rows });
+    return tx.calibrationRun.findUniqueOrThrow({ where: { id: req.params.id }, include: withLevels });
+  });
   res.status(existed ? 200 : 201).json(toCalibrationRun(row));
 });
 

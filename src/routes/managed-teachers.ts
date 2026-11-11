@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { HttpError, parse } from "../lib/http.js";
 import { requireAdmin } from "../lib/access.js";
 import { removeKind, splitUserFields, userFor } from "../lib/accounts.js";
+import { writeAudit } from "../lib/audit.js";
 import { teacherInclude, toManagedTeacher } from "../lib/serialize.js";
 
 export const managedTeachersRouter = Router();
@@ -53,6 +54,7 @@ managedTeachersRouter.post("/managed-teachers/import", async (req, res) => {
   const rows = await prisma.$transaction(async (tx) => {
     const out = [];
     for (const data of items) out.push(await createTeacher(tx, data));
+    await writeAudit(tx, req, { action: "teacher.import", entityType: "teacher", after: { count: out.length, emails: items.map((i) => i.email) } });
     return out;
   });
   res.status(201).json(rows.map(toManagedTeacher));
@@ -80,8 +82,15 @@ managedTeachersRouter.patch("/managed-teachers/:id", async (req, res) => {
     if (Object.keys(user).length > 0) await tx.user.update({ where: { id: req.params.id }, data: user });
     if (courseIds) {
       const keep = [...new Set(courseIds)];
+      const had = new Set((await tx.sectionRole.findMany({ where: { userId: req.params.id, role: "teacher" }, select: { courseId: true } })).map((r) => r.courseId));
       await tx.sectionRole.deleteMany({ where: { userId: req.params.id, role: "teacher", courseId: { notIn: keep } } });
       for (const courseId of keep) await assignCourse(tx, req.params.id, courseId);
+      for (const courseId of had) {
+        if (!keep.includes(courseId)) await writeAudit(tx, req, { action: "section_role.remove", entityType: "section_role", entityId: `${courseId}:${req.params.id}`, courseId, before: { userId: req.params.id, role: "teacher" } });
+      }
+      for (const courseId of keep) {
+        if (!had.has(courseId)) await writeAudit(tx, req, { action: "section_role.add", entityType: "section_role", entityId: `${courseId}:${req.params.id}`, courseId, after: { userId: req.params.id, role: "teacher" } });
+      }
     }
     return findTeacher(tx, req.params.id);
   });
@@ -102,7 +111,11 @@ managedTeachersRouter.patch("/managed-teachers/:id/status", async (req, res) => 
 // nothing else (an admin who also taught stays an admin).
 managedTeachersRouter.delete("/managed-teachers/:id", async (req, res) => {
   requireAdmin(req);
-  await prisma.$transaction((tx) => removeKind(tx, "teacher", req.params.id));
+  await prisma.$transaction(async (tx) => {
+    const gone = await tx.user.findUnique({ where: { id: req.params.id }, select: { email: true, name: true, teacher: { select: { userId: true } } } });
+    await removeKind(tx, "teacher", req.params.id);
+    if (gone?.teacher) await writeAudit(tx, req, { action: "teacher.delete", entityType: "teacher", entityId: req.params.id, before: { email: gone.email, name: gone.name } });
+  });
   res.status(204).end();
 });
 
@@ -112,13 +125,22 @@ managedTeachersRouter.post("/managed-teachers/:id/courses/:courseId", async (req
   const { id: userId, courseId } = req.params;
   await prisma.$transaction(async (tx) => {
     await tx.teacher.findUniqueOrThrow({ where: { userId }, select: { userId: true } });
+    const had = await tx.sectionRole.findUnique({ where: { courseId_userId: { courseId, userId } }, select: { role: true } });
     await assignCourse(tx, userId, courseId);
+    if (had?.role !== "teacher") {
+      await writeAudit(tx, req, { action: "section_role.add", entityType: "section_role", entityId: `${courseId}:${userId}`, courseId, before: had ? { userId, role: had.role } : null, after: { userId, role: "teacher" } });
+    }
   });
   res.status(204).end();
 });
 
 managedTeachersRouter.delete("/managed-teachers/:id/courses/:courseId", async (req, res) => {
   requireAdmin(req);
-  await prisma.sectionRole.deleteMany({ where: { userId: req.params.id, courseId: req.params.courseId, role: "teacher" } });
+  await prisma.$transaction(async (tx) => {
+    const gone = await tx.sectionRole.deleteMany({ where: { userId: req.params.id, courseId: req.params.courseId, role: "teacher" } });
+    if (gone.count > 0) {
+      await writeAudit(tx, req, { action: "section_role.remove", entityType: "section_role", entityId: `${req.params.courseId}:${req.params.id}`, courseId: req.params.courseId, before: { userId: req.params.id, role: "teacher" } });
+    }
+  });
   res.status(204).end();
 });

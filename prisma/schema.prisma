@@ -53,12 +53,11 @@ enum CourseIcon {
   @@map("course_icon")
 }
 
-// Frontend Term is 1 | 2 | 3 | "summer" — mapped in src/lib/serialize.ts. Stored as '1' / '2' / '3' / 'summer'.
+// Frontend Term is 1 | 2 | 3 (no summer term) — mapped in src/lib/serialize.ts. Stored as '1' / '2' / '3'.
 enum Term {
-  T1     @map("1")
-  T2     @map("2")
-  T3     @map("3")
-  SUMMER @map("summer")
+  T1 @map("1")
+  T2 @map("2")
+  T3 @map("3")
 
   @@map("term")
 }
@@ -98,27 +97,28 @@ model CourseTemplate {
 
 // รายวิชาที่เปิดสอน — one *section* offering of a subject in a term (see HWAI-frontend/src/lib/courses.ts).
 model Course {
-  id                String            @id @default(uuid())
-  name              String
-  description       String            @default("")
-  status            CourseStatus      @default(active)
-  coverColor        String            @map("cover_color")
-  icon              CourseIcon        @default(book)
-  courseTemplateId  String?           @map("course_template_id")
-  courseTemplate    CourseTemplate?   @relation(fields: [courseTemplateId], references: [id], onDelete: SetNull)
-  academicYear      Int?              @map("academic_year")
-  term              Term?
-  sectionNumber     String?           @map("section_number")
-  schedule          String?
-  room              String?
-  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
-  enrollments       Enrollment[]
-  gradingCategories GradingCategory[]
-  assignments       Assignment[]
-  studentGroups     StudentGroup[]
-  sectionRoles      SectionRole[]
-  clos              Clo[]
+  id                 String              @id @default(uuid())
+  name               String
+  description        String              @default("")
+  status             CourseStatus        @default(active)
+  coverColor         String              @map("cover_color")
+  icon               CourseIcon          @default(book)
+  courseTemplateId   String?             @map("course_template_id")
+  courseTemplate     CourseTemplate?     @relation(fields: [courseTemplateId], references: [id], onDelete: SetNull)
+  academicYear       Int?                @map("academic_year")
+  term               Term?
+  sectionNumber      String?             @map("section_number")
+  schedule           String?
+  room               String?
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  enrollments        Enrollment[]
+  gradingCategories  GradingCategory[]
+  assignments        Assignment[]
+  studentGroups      StudentGroup[]
+  sectionRoles       SectionRole[]
+  gradingAssignments GradingAssignment[]
+  clos               Clo[]
 
   @@unique([courseTemplateId, academicYear, term, sectionNumber], map: "courses_active_section_key", where: raw("status = 'active'"))
   @@index([courseTemplateId])
@@ -130,18 +130,23 @@ model Course {
 // in at all. users.id is the id the API uses for a teacher / student (ManagedTeacher.id, CohortStudent.id,
 // a section role's accountId).
 model User {
-  id           String        @id @default(uuid())
-  email        String        @unique // lower-case (CHECK)
-  title        String?
-  name         String // full name (CHECK: not blank)
-  status       AccountStatus @default(active)
-  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
-  admin        Admin?
-  teacher      Teacher?
-  student      Student?
-  sessions     Session[]
-  sectionRoles SectionRole[]
+  id                 String              @id @default(uuid())
+  email              String              @unique // lower-case (CHECK)
+  title              String?
+  name               String // full name (CHECK: not blank)
+  status             AccountStatus       @default(active)
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  admin              Admin?
+  teacher            Teacher?
+  student            Student?
+  sessions           Session[]
+  sectionRoles       SectionRole[]
+  gradingAssignments GradingAssignment[]
+  auditLogs          AuditLog[]
+  files              StoredFile[]
+  rubricVersionsMade RubricVersion[]
+  scoreChanges       ScoreChange[]
 
   @@map("users")
 }
@@ -168,14 +173,14 @@ model Student {
 }
 
 // ── Course content: roster, grading, assignments, submissions ────────────────
-// Student references below (Enrollment.studentId, Submission.studentId, StudentGroup.memberStudentIds)
-// hold the institutional student id (students.student_id, e.g. "69070101") as plain text — the same
-// value the frontend keys on — not a foreign key.
+// Student references below (Enrollment.studentId, Submission.studentId, StudentGroupMember.studentId) hold the
+// institutional student id (students.student_id, e.g. "69070101") — the value the frontend keys on — as a FK.
+
+// No status (null) counts as enrolled. (No separate "added mid-term" any more — 17/11/2569.)
 
 enum EnrollmentStatus {
   enrolled
   withdrawn
-  addedMidterm @map("added-midterm")
 
   @@map("enrollment_status")
 }
@@ -189,13 +194,11 @@ model Enrollment {
   /// Must be an existing student: name and email are read from there. Changing a student's id carries
   /// over; deleting the student removes them from every roster.
   student          Student           @relation(fields: [studentId], references: [studentId], onDelete: Cascade, onUpdate: Cascade)
-  sequenceNumber   Int?              @map("sequence_number") // ลำดับในวิชา — new students continue the numbering
   enrollmentStatus EnrollmentStatus? @map("enrollment_status")
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([courseId, studentId])
-  @@unique([courseId, sequenceNumber])
   @@index([studentId])
   @@map("enrollments")
 }
@@ -239,33 +242,36 @@ enum GradingMode {
 }
 
 model Assignment {
-  id                String               @id @default(uuid())
-  courseId          String               @map("course_id")
-  course            Course               @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  id                String                  @id @default(uuid())
+  courseId          String                  @map("course_id")
+  course            Course                  @relation(fields: [courseId], references: [id], onDelete: Cascade)
   name              String
-  description       String               @default("")
-  /// Teacher reference files/images/links: AssignmentAttachment[] (see src/lib/content.ts).
-  attachments       Json?
-  dueDate           DateTime?            @map("due_date") @db.Date // none for an exam
-  maxPoints         Float                @map("max_points")
-  categoryId        String?              @map("category_id")
-  category          GradingCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  acceptsFiles      Boolean              @default(true) @map("accepts_files")
-  fileTypes         SubmissionFileType[] @map("file_types")
-  submissionType    SubmissionType       @default(individual) @map("submission_type")
-  maxGroupSize      Int?                 @map("max_group_size")
+  description       String                  @default("")
+  attachments       AssignmentAttachment[]
+  /// The deadline, to the minute; none for an exam. Older rows were a date: they became 23:59:59 that day, Thai time.
+  dueAt             DateTime?               @map("due_at") @db.Timestamptz(3)
+  maxPoints         Float                   @map("max_points")
+  categoryId        String?                 @map("category_id")
+  category          GradingCategory?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  acceptsFiles      Boolean                 @default(true) @map("accepts_files")
+  fileTypes         SubmissionFileType[]    @map("file_types")
+  submissionType    SubmissionType          @default(individual) @map("submission_type")
+  maxGroupSize      Int?                    @map("max_group_size")
   /// Kept as the frontend manages it (its rubric list, in order); rubrics also point back via assignment_id.
-  gradingFinalized  Boolean              @default(false) @map("grading_finalized") // "Finish & announce"
-  isExam            Boolean              @default(false) @map("is_exam")
-  gradingMode       GradingMode?         @map("grading_mode") // null = not chosen yet
-  /// What late work costs, and until when it is accepted (frontend LatePolicy) — null: none, closes at the deadline.
-  latePolicy        Json?                @map("late_policy")
+  gradingFinalized  Boolean                 @default(false) @map("grading_finalized") // "Finish & announce"
+  isExam            Boolean                 @default(false) @map("is_exam")
+  gradingMode       GradingMode?            @map("grading_mode") // null = not chosen yet
+  /// What late work costs (frontend LatePolicy without its closing time, which is late_close_at) — null: none, closes at the deadline.
+  latePolicy        Json?                   @map("late_policy")
+  /// Until when late work is accepted; set exactly when late_policy is (and then there is a due_at).
+  lateCloseAt       DateTime?               @map("late_close_at") @db.Timestamptz(3)
   /// Set when the rubric's scoring changed after grading had started (scores cleared); the frontend clears it
   /// once its AI has scored the waiting work again.
-  rubricRestartedAt DateTime?            @map("rubric_restarted_at") @db.Timestamptz(3)
-  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  rubricRestartedAt DateTime?               @map("rubric_restarted_at") @db.Timestamptz(3)
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
   rubrics           Rubric[]
+  gradingItems      GradingAssignmentItem[]
   submissions       Submission[]
   studentGroups     StudentGroup[]
   calibrationRuns   CalibrationRun[]
@@ -277,18 +283,24 @@ model Assignment {
 }
 
 model Rubric {
-  id           String     @id @default(uuid())
-  assignmentId String     @map("assignment_id")
-  assignment   Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
-  name         String
-  /// RubricCriterion[] with their levels (see src/lib/content.ts).
-  criteria     Json
-  /// How the AI is corrected on this rubric, from the Calibration page: { [criterionId]: levels to move }.
-  aiOffsets    Json?      @map("ai_offsets")
-  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id               String          @id @default(uuid())
+  assignmentId     String          @map("assignment_id")
+  assignment       Assignment      @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  name             String
+  /// What the rubric looked like over time: every grading criterion belongs to a version (see RubricVersion).
+  versions         RubricVersion[] @relation("VersionsOfRubric")
+  /// The version used from now on; null only for a rubric that has no criteria yet.
+  currentVersionId String?         @map("current_version_id")
+  currentVersion   RubricVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  /// The rubric this one was copied from ("Use a rubric from before") — only where it came from.
+  sourceRubricId   String?         @map("source_rubric_id")
+  sourceRubric     Rubric?         @relation("RubricSource", fields: [sourceRubricId], references: [id], onDelete: SetNull)
+  copies           Rubric[]        @relation("RubricSource")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([assignmentId])
+  @@index([sourceRubricId])
   @@map("rubrics")
 }
 
@@ -302,29 +314,33 @@ enum SubmissionStatus {
 
 // One student's hand-in for one assignment. Group work gives every member their own row sharing group_id.
 model Submission {
-  id                 String           @id @default(uuid())
-  assignmentId       String           @map("assignment_id")
-  assignment         Assignment       @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
-  studentId          String           @map("student_id")
+  id                String                 @id @default(uuid())
+  assignmentId      String                 @map("assignment_id")
+  assignment        Assignment             @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  studentId         String                 @map("student_id")
   /// The student who handed it in. Changing their student ID carries over; deleting the account deletes
   /// their submissions (an admin deactivates instead of deleting to keep them).
-  student            Student          @relation(fields: [studentId], references: [studentId], onDelete: Cascade, onUpdate: Cascade)
-  submittedAt        DateTime         @map("submitted_at") @db.Timestamptz(3)
-  attachments        Json?
-  aiScore            Float?           @map("ai_score")
-  instructorScore    Float?           @map("instructor_score")
-  instructorComment  String           @default("") @map("instructor_comment")
-  criterionComments  Json?            @map("criterion_comments") // { [criterionId]: string }
-  criterionScores    Json?            @map("criterion_scores") // { [criterionId]: number }
-  aiCriterionScores  Json?            @map("ai_criterion_scores") // the AI's own { [criterionId]: number }
-  externalUseConsent Boolean          @default(false) @map("external_use_consent")
-  status             SubmissionStatus @default(notGraded)
-  groupId            String?          @map("group_id") // not a FK: kept even if the team is later dissolved
-  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  student           Student                @relation(fields: [studentId], references: [studentId], onDelete: Cascade, onUpdate: Cascade)
+  submittedAt       DateTime               @map("submitted_at") @db.Timestamptz(3)
+  attachments       SubmissionAttachment[]
+  aiScore           Float?                 @map("ai_score")
+  instructorScore   Float?                 @map("instructor_score")
+  instructorComment String                 @default("") @map("instructor_comment")
+  /// The rubric version it was graded with (null until it has per-criterion marks). Its marks are rows in criterion_scores.
+  rubricVersionId   String?                @map("rubric_version_id")
+  rubricVersion     RubricVersion?         @relation(fields: [rubricVersionId], references: [id], onDelete: SetNull)
+  criterionScores   CriterionScore[]
+  scoreChanges      ScoreChange[]
+  /// The work as it was when handed in (a frozen copy of a linked design). A regrade keeps it, a resubmission clears it.
+  snapshot          SubmissionSnapshot?
+  status            SubmissionStatus       @default(notGraded)
+  groupId           String?                @map("group_id") // not a FK: kept even if the team is later dissolved
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([assignmentId, studentId])
   @@index([studentId])
+  @@index([rubricVersionId])
   @@map("submissions")
 }
 
@@ -363,17 +379,110 @@ model StudentGroupMember {
 
 // Uploaded files (assignment attachments and submissions). An attachment with source "upload"
 // stores this id as its `ref`; the file is served at GET /api/files/:id.
+/// An uploaded file. The bytes are an object in the S3-compatible bucket, under storage_key; this row has the rest.
 model StoredFile {
-  id         String   @id @default(uuid())
-  name       String
-  mimeType   String   @map("mime_type")
-  size       Int
-  data       Bytes
-  /// Email of whoever uploaded it — only they (or an admin) may delete it. Null for files from before sign-in.
-  uploadedBy String?  @map("uploaded_by")
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id               String   @id @default(uuid())
+  name             String
+  mimeType         String   @map("mime_type")
+  size             Int
+  /// Where the bytes are in the bucket: "files/<id>".
+  storageKey       String   @unique @map("storage_key")
+  /// Whoever uploaded it — only they (or an admin) may delete it. Null for files from before sign-in, or once that account is deleted.
+  uploadedByUserId String?  @map("uploaded_by_user_id")
+  uploadedBy       User?    @relation(fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  submissionAttachments SubmissionAttachment[]
+  assignmentAttachments AssignmentAttachment[]
+  snapshotDocuments     SubmissionSnapshot[]
 
   @@map("files")
+}
+
+enum AttachmentKind {
+  file
+  image
+  link
+
+  @@map("attachment_kind")
+}
+
+// The frozen copy of the Figma file a submission links to, as it was when handed in: the file's JSON as the Figma REST API gave it
+// (a stored file in the bucket: document_file_id -> files, never changed afterwards), when it was taken, the live file's address (it
+// may have changed since), its key and the version / lastModified Figma reported, and the list of its top-level frames.
+model SubmissionSnapshot {
+  submissionId   String          @id @map("submission_id")
+  submission     Submission      @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  takenAt        DateTime        @map("taken_at") @db.Timestamptz(3)
+  sourceUrl      String?         @map("source_url")
+  /// The whole Figma file as JSON (application/json) — a file in the bucket, so it cannot be deleted while the snapshot exists.
+  documentFileId String          @map("document_file_id")
+  document       StoredFile      @relation(fields: [documentFileId], references: [id], onDelete: Restrict)
+  figmaFileKey   String?         @map("figma_file_key")
+  /// The version (or lastModified) Figma reported when the file was fetched.
+  figmaVersion   String?         @map("figma_version")
+  frames         SnapshotFrame[]
+
+  @@index([documentFileId])
+  @@map("submission_snapshots")
+}
+
+// A top-level frame of the snapshot's document. frame_key is its Figma node id (e.g. "12:34"), what the AI's evidence points at;
+// width / height let a box of fractions 0..1 (ai_evidence_refs) be turned back into coordinates.
+model SnapshotFrame {
+  id           String             @id @default(uuid())
+  submissionId String             @map("submission_id")
+  snapshot     SubmissionSnapshot @relation(fields: [submissionId], references: [submissionId], onDelete: Cascade)
+  frameKey     String             @map("frame_key")
+  position     Int
+  name         String
+  width        Float?
+  height       Float?
+  refs         AiEvidenceRef[]
+
+  @@unique([submissionId, frameKey])
+  @@unique([submissionId, position])
+  @@map("snapshot_frames")
+}
+
+// What a student handed in: one row per file / image / link, in the order given (HWAI-frontend AssignmentAttachment).
+// An upload points at its row in `files` (file_id), a link at an address (url) — exactly one of the two. The id the
+// frontend gave the attachment is kept as client_id (unique within the submission). A file in use can't be deleted.
+model SubmissionAttachment {
+  id           String         @id @default(uuid())
+  submissionId String         @map("submission_id")
+  submission   Submission     @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  clientId     String         @map("client_id")
+  position     Int
+  kind         AttachmentKind
+  name         String
+  fileId       String?        @map("file_id")
+  file         StoredFile?    @relation(fields: [fileId], references: [id], onDelete: Restrict)
+  url          String?
+
+  @@unique([submissionId, clientId])
+  @@unique([submissionId, position])
+  @@index([fileId])
+  @@map("submission_attachments")
+}
+
+// The teacher's reference material for an assignment (the brief): same shape as a submission's attachments.
+model AssignmentAttachment {
+  id           String         @id @default(uuid())
+  assignmentId String         @map("assignment_id")
+  assignment   Assignment     @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  clientId     String         @map("client_id")
+  position     Int
+  kind         AttachmentKind
+  name         String
+  fileId       String?        @map("file_id")
+  file         StoredFile?    @relation(fields: [fileId], references: [id], onDelete: Restrict)
+  url          String?
+
+  @@unique([assignmentId, clientId])
+  @@unique([assignmentId, position])
+  @@index([fileId])
+  @@map("assignment_attachments")
 }
 
 // ── Course staff and outcomes ────────────────────────────────────────────────
@@ -405,15 +514,49 @@ model SectionRole {
   @@map("section_roles")
 }
 
+// The assignments a TA grades in one course (GradingAssignment in HWAI-frontend/src/lib/grading-assignments.ts, scope
+// "assignments"). A course with no row for a TA leaves them free to grade anything; with a row, only the listed
+// assignments. The API checks that the user holds the TA section role in the course and that every assignment is the
+// course's. Deleting the course, the user or the assignment removes the row / the entry; removing the TA role also
+// removes the row (done by the API).
+model GradingAssignment {
+  id          String                  @id @default(uuid())
+  courseId    String                  @map("course_id")
+  course      Course                  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  taUserId    String                  @map("ta_user_id")
+  taUser      User                    @relation(fields: [taUserId], references: [id], onDelete: Cascade)
+  assignments GradingAssignmentItem[]
+  createdAt   DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([courseId, taUserId])
+  @@index([taUserId])
+  @@map("grading_assignments")
+}
+
+model GradingAssignmentItem {
+  gradingAssignmentId String            @map("grading_assignment_id")
+  gradingAssignment   GradingAssignment @relation(fields: [gradingAssignmentId], references: [id], onDelete: Cascade)
+  assignmentId        String            @map("assignment_id")
+  assignment          Assignment        @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@id([gradingAssignmentId, assignmentId])
+  @@index([assignmentId])
+  @@map("grading_assignment_items")
+}
+
 // Course Learning Outcome (CLO in HWAI-frontend/src/lib/clo.ts). Codes aren't unique: the CLO page allows repeats.
 model Clo {
-  id        String   @id @default(uuid())
-  courseId  String   @map("course_id")
-  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  code      String
-  text      String
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id            String         @id @default(uuid())
+  courseId      String         @map("course_id")
+  course        Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  code          String
+  text          String
+  /// A student passes this CLO when their marks on the criteria linked to it reach this share of the points (0..1).
+  passThreshold Float          @default(0.6) @map("pass_threshold")
+  criteria      CriterionClo[]
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([courseId])
   @@map("clos")
@@ -429,7 +572,8 @@ model RubricLibraryEntry {
   name               String
   courseTemplateId   String?         @map("course_template_id")
   courseTemplate     CourseTemplate? @relation(fields: [courseTemplateId], references: [id], onDelete: Cascade)
-  /// RubricCriterion[] as in a rubric, without grading data.
+  /// RubricCriterion[] as in a rubric, without grading data. Kept as JSON on purpose: it is a template that is copied into a new
+  /// rubric (which then has its own rows), nothing refers to it and nobody queries it per criterion.
   criteria           Json
   /// Where it was saved from — provenance only, kept as null if that assignment goes.
   sourceAssignmentId String?         @map("source_assignment_id")
@@ -444,19 +588,20 @@ model RubricLibraryEntry {
 // One calibration of the AI on an assignment (CalibrationRun in HWAI-frontend/src/lib/calibration.ts): the teacher
 // grades sample work blind, then compares with the AI per criterion.
 model CalibrationRun {
-  id             String     @id @default(uuid())
-  assignmentId   String     @map("assignment_id")
-  assignment     Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  id            String                    @id @default(uuid())
+  assignmentId  String                    @map("assignment_id")
+  assignment    Assignment                @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
   /// One work item per entry — a submission id, or a team's key for a group assignment.
-  sampleIds      String[]   @map("sample_ids")
-  /// sample id → criterion id → level (0 = best).
-  teacherLevels  Json       @map("teacher_levels")
-  completedAt    DateTime?  @map("completed_at") @db.Timestamptz(3)
-  /// "Use these values" was pressed: when, and the offsets saved on the rubric.
-  appliedAt      DateTime?  @map("applied_at") @db.Timestamptz(3)
-  appliedOffsets Json?      @map("applied_offsets")
-  createdAt      DateTime   @map("created_at") @db.Timestamptz(3) // set by the client, kept as given
-  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sampleIds     String[]                  @map("sample_ids")
+  /// What the teacher gave each sample, per criterion (0 = best level).
+  teacherLevels CalibrationTeacherLevel[]
+  completedAt   DateTime?                 @map("completed_at") @db.Timestamptz(3)
+  /// The blind-test switch (the AI's levels hidden while scoring). Null on older runs = not blind.
+  blind         Boolean?
+  /// Something was scored while the AI's level was on screen (the comparison is then not blind).
+  sawAi         Boolean?                  @map("saw_ai")
+  createdAt     DateTime                  @map("created_at") @db.Timestamptz(3) // set by the client, kept as given
+  updatedAt     DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([assignmentId])
   @@map("calibration_runs")
@@ -490,4 +635,198 @@ model Session {
   @@index([userId])
   @@index([expiresAt])
   @@map("sessions")
+}
+
+// An append-only record of the events that matter: who did what to what, and how it looked before and after (a picture of the
+// data at that moment, hence jsonb). The actor goes to null when that account is deleted; course_id has no foreign key so the
+// trail of a deleted course stays. Written in the same transaction as the change.
+model AuditLog {
+  id          String   @id @default(uuid())
+  actorUserId String?  @map("actor_user_id")
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  /// "<entity>.<verb>", e.g. assignment.announce, section_role.add, grading_assignment.update.
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String?  @map("entity_id")
+  courseId    String?  @map("course_id")
+  before      Json?
+  after       Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@index([courseId, createdAt])
+  @@index([actorUserId])
+  @@map("audit_logs")
+}
+
+// ── Rubrics as versions, criteria as rows ────────────────────────────────────
+
+// A rubric over time. A version that graded work has been done with is never edited: changing the criteria then makes a new
+// version (rubrics.current_version_id points at the one in use). Until something is graded with it a version is edited in place.
+model RubricVersion {
+  id              String            @id @default(uuid())
+  rubricId        String            @map("rubric_id")
+  rubric          Rubric            @relation("VersionsOfRubric", fields: [rubricId], references: [id], onDelete: Cascade)
+  versionNo       Int               @map("version_no")
+  createdByUserId String?           @map("created_by_user_id")
+  createdBy       User?             @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  criteria        RubricCriterion[]
+  current         Rubric[]          @relation("CurrentVersion")
+  submissions     Submission[]
+
+  @@unique([rubricId, versionNo])
+  @@map("rubric_versions")
+}
+
+// One grading criterion of a version. The id the frontend uses for it (RubricCriterion.id, also the key of criterionScores,
+// aiCriterionScores and cloIds in the API) is criterion_key: unique inside a version, the same across versions of a rubric.
+model RubricCriterion {
+  id              String                    @id @default(uuid())
+  rubricVersionId String                    @map("rubric_version_id")
+  version         RubricVersion             @relation(fields: [rubricVersionId], references: [id], onDelete: Cascade)
+  criterionKey    String                    @map("criterion_key")
+  position        Int
+  name            String
+  description     String                    @default("")
+  maxPoints       Float                     @map("max_points")
+  weight          Float
+  levels          RubricLevel[]
+  clos            CriterionClo[]
+  scores          CriterionScore[]
+  scoreChanges    ScoreChange[]
+  teacherLevels   CalibrationTeacherLevel[]
+
+  @@unique([rubricVersionId, criterionKey])
+  @@unique([rubricVersionId, position])
+  @@map("rubric_criteria")
+}
+
+// A level of a criterion, best first (position 0). points is what a mark at that level is worth: max_points x (n-1-i)/(n-1), rounded.
+model RubricLevel {
+  id          String          @id @default(uuid())
+  criterionId String          @map("criterion_id")
+  criterion   RubricCriterion @relation(fields: [criterionId], references: [id], onDelete: Cascade)
+  position    Int
+  label       String
+  description String          @default("")
+  points      Float
+
+  @@unique([criterionId, position])
+  @@map("rubric_levels")
+}
+
+// The course learning outcomes a criterion measures (cloIds in the API).
+model CriterionClo {
+  criterionId String          @map("criterion_id")
+  criterion   RubricCriterion @relation(fields: [criterionId], references: [id], onDelete: Cascade)
+  cloId       String          @map("clo_id")
+  clo         Clo             @relation(fields: [cloId], references: [id], onDelete: Cascade)
+
+  @@id([criterionId, cloId])
+  @@index([cloId])
+  @@map("criterion_clos")
+}
+
+enum ScoreSource {
+  ai
+  instructor
+
+  @@map("score_source")
+}
+
+// What one grader gave one criterion of one submission: the points, the level they fall on, the instructor's note (comment) or the
+// AI's reason, and when. The totals on the submission (instructor_score, ai_score) are the sums of these rows when there are any.
+model CriterionScore {
+  id           String          @id @default(uuid())
+  submissionId String          @map("submission_id")
+  submission   Submission      @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  criterionId  String          @map("criterion_id")
+  criterion    RubricCriterion @relation(fields: [criterionId], references: [id], onDelete: Cascade)
+  source       ScoreSource
+  /// Null when there is only a note / reason and no points yet.
+  score        Float?
+  /// The level the points fall on (0 = best), worked out by the server; null when the criterion has no levels.
+  levelIndex   Int?            @map("level_index")
+  /// The instructor's note on this criterion (source instructor).
+  comment      String?
+  /// Why the AI gave this mark (source ai).
+  reason       String?
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  refs         AiEvidenceRef[]
+
+  @@unique([submissionId, criterionId, source])
+  @@index([criterionId])
+  @@map("criterion_scores")
+}
+
+// Where in the work the AI looked for a mark: a frame of the submission's snapshot and optionally a box on it (fractions 0..1).
+model AiEvidenceRef {
+  id               String         @id @default(uuid())
+  criterionScoreId String         @map("criterion_score_id")
+  criterionScore   CriterionScore @relation(fields: [criterionScoreId], references: [id], onDelete: Cascade)
+  position         Int
+  frameId          String         @map("frame_id")
+  frame            SnapshotFrame  @relation(fields: [frameId], references: [id], onDelete: Cascade)
+  label            String?
+  boxX             Float?         @map("box_x")
+  boxY             Float?         @map("box_y")
+  boxW             Float?         @map("box_w")
+  boxH             Float?         @map("box_h")
+
+  @@unique([criterionScoreId, position])
+  @@index([frameId])
+  @@map("ai_evidence_refs")
+}
+
+enum ScoreChangeSource {
+  ai
+  instructor
+  csvImport         @map("csv_import")
+  latePenalty       @map("late_penalty")
+  resubmissionReset @map("resubmission_reset")
+  rubricRestart     @map("rubric_restart")
+
+  @@map("score_change_source")
+}
+
+// The history of every score, append-only: who changed which score (a criterion's, or the submission total when criterion_id is
+// null), from what to what, and when. Written in the same transaction as the change; no endpoint edits or deletes a row.
+model ScoreChange {
+  id              String            @id @default(uuid())
+  submissionId    String            @map("submission_id")
+  submission      Submission        @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  criterionId     String?           @map("criterion_id")
+  criterion       RubricCriterion?  @relation(fields: [criterionId], references: [id], onDelete: SetNull)
+  /// The frontend's id of the criterion, kept if the criterion row is later deleted.
+  criterionKey    String?           @map("criterion_key")
+  source          ScoreChangeSource
+  changedByUserId String?           @map("changed_by_user_id")
+  changedBy       User?             @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+  oldScore        Float?            @map("old_score")
+  newScore        Float?            @map("new_score")
+  oldLevel        Int?              @map("old_level")
+  newLevel        Int?              @map("new_level")
+  reason          String?
+  changedAt       DateTime          @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@index([submissionId, changedAt])
+  @@index([criterionId])
+  @@map("score_changes")
+}
+
+// What the teacher gave each sample of a calibration run, per criterion (level 0 = best).
+model CalibrationTeacherLevel {
+  runId       String          @map("run_id")
+  run         CalibrationRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  /// A submission id, or a team's key for a group assignment.
+  sampleKey   String          @map("sample_key")
+  criterionId String          @map("criterion_id")
+  criterion   RubricCriterion @relation(fields: [criterionId], references: [id], onDelete: Cascade)
+  levelIndex  Int             @map("level_index")
+
+  @@id([runId, sampleKey, criterionId])
+  @@index([criterionId])
+  @@map("calibration_teacher_levels")
 }

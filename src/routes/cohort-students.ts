@@ -6,6 +6,8 @@ import { isStaffAnywhere, requireAdmin } from "../lib/access.js";
 import { principalOf } from "../lib/auth.js";
 import { removeKind, splitUserFields, userFor } from "../lib/accounts.js";
 import { toCohortStudent } from "../lib/serialize.js";
+import { writeAudit } from "../lib/audit.js";
+import { deleteObjectsQuietly } from "../lib/storage.js";
 
 // A CohortStudent is a user (title, name, email, status) who is a student (studentId, program, curriculum);
 // its id is the user id.
@@ -61,6 +63,12 @@ cohortStudentsRouter.post("/cohort-students", async (req, res) => {
         }),
       );
     }
+    await writeAudit(tx, req, {
+      action: items.length > 1 ? "student.import" : "student.create",
+      entityType: "student",
+      entityId: items.length === 1 ? out[0]?.userId : null,
+      after: { count: out.length, studentIds: items.map((i) => i.studentId) },
+    });
     return out;
   });
   res.status(201).json(rows.map(toCohortStudent));
@@ -94,37 +102,38 @@ cohortStudentsRouter.patch("/cohort-students/:id", async (req, res) => {
   res.json(toCohortStudent(row));
 });
 
-/** The uploaded file ids (attachments with source "upload") of some submissions' stored JSON. */
-function uploadRefs(attachments: unknown): string[] {
-  if (!Array.isArray(attachments)) return [];
-  return attachments.flatMap((a) =>
-    a && typeof a === "object" && a.source === "upload" && typeof a.ref === "string" ? [a.ref] : [],
-  );
-}
-
 // Deleting a student is for good (admins deactivate to keep someone's work): the database removes them from
 // every roster and team and deletes their submissions (FK cascades on students.student_id), their TA roles go,
 // and their uploaded files too — except a file a teammate's submission still points at (a team hands in the
-// same files). The user goes as well unless they are something else (an admin). One transaction.
+// same files). The user goes as well unless they are something else (an admin). One transaction; once it has
+// committed the files' objects are deleted from storage too (best effort — files:cleanup finds any that stay).
 cohortStudentsRouter.delete("/cohort-students/:id", async (req, res) => {
   requireAdmin(req);
-  await prisma.$transaction(async (tx) => {
-    const student = await tx.student.findUniqueOrThrow({ where: { userId: req.params.id }, select: { studentId: true } });
-    const theirs = await tx.submission.findMany({
-      where: { studentId: student.studentId },
-      select: { assignmentId: true, attachments: true },
+  const storageKeys = await prisma.$transaction(async (tx) => {
+    const student = await tx.student.findUniqueOrThrow({
+      where: { userId: req.params.id },
+      select: { studentId: true, program: true, user: { select: { email: true, name: true } }, _count: { select: { submissions: true, enrollments: true } } },
     });
-    const refs = new Set(theirs.flatMap((s) => uploadRefs(s.attachments)));
-    if (refs.size > 0) {
-      // Files are only shared within an assignment (teammates), so that's where to look for other users.
-      const others = await tx.submission.findMany({
-        where: { assignmentId: { in: [...new Set(theirs.map((s) => s.assignmentId))] }, studentId: { not: student.studentId } },
-        select: { attachments: true },
-      });
-      for (const s of others) for (const ref of uploadRefs(s.attachments)) refs.delete(ref);
-    }
+    // The files their submissions hold (attachments and the snapshot's document) — checked again once the submissions are gone.
+    const held = await Promise.all([
+      tx.submissionAttachment.findMany({ where: { fileId: { not: null }, submission: { studentId: student.studentId } }, select: { fileId: true } }),
+      tx.submissionSnapshot.findMany({ where: { submission: { studentId: student.studentId } }, select: { documentFileId: true } }),
+    ]);
+    const candidates = [...new Set([...held[0].map((r) => r.fileId), ...held[1].map((r) => r.documentFileId)].flatMap((id) => (id ? [id] : [])))];
     await removeKind(tx, "student", req.params.id);
-    if (refs.size > 0) await tx.storedFile.deleteMany({ where: { id: { in: [...refs] } } });
+    await writeAudit(tx, req, {
+      action: "student.delete", entityType: "student", entityId: req.params.id,
+      before: { studentId: student.studentId, email: student.user.email, name: student.user.name, program: student.program, submissions: student._count.submissions, courses: student._count.enrollments },
+    });
+    if (candidates.length === 0) return [];
+    // A team hands in the same files: a file a teammate's submission (or anything else) still points at stays.
+    const gone = await tx.storedFile.findMany({
+      where: { id: { in: candidates }, submissionAttachments: { none: {} }, assignmentAttachments: { none: {} }, snapshotDocuments: { none: {} } },
+      select: { id: true, storageKey: true },
+    });
+    await tx.storedFile.deleteMany({ where: { id: { in: gone.map((f) => f.id) } } });
+    return gone.map((f) => f.storageKey);
   });
+  await deleteObjectsQuietly(storageKeys);
   res.status(204).end();
 });

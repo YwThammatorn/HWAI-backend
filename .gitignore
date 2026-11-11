@@ -2,3 +2,6 @@ node_modules/
 dist/
 .env
 src/generated/
+
+# S3 identity file for the seaweedfs service (holds the access key and secret)
+seaweedfs-s3.json

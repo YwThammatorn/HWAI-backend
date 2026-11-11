@@ -1,6 +1,6 @@
 // Converts DB rows into the exact JSON shapes the frontend types expect
 // (HWAI-frontend/src/lib/*.ts): optional fields are omitted rather than null,
-// dates are ISO strings, and Term is mapped back to 1 | 2 | 3 | "summer".
+// dates are ISO strings, and Term is mapped back to 1 | 2 | 3.
 // Function names follow the API/frontend shapes (ManagedTeacher, CohortStudent), not the table names.
 import type {
   Course,
@@ -12,12 +12,12 @@ import type {
   User,
 } from "../generated/prisma/client.js";
 
-export type ApiTerm = 1 | 2 | 3 | "summer";
+export type ApiTerm = 1 | 2 | 3;
 
-const TERM_TO_API: Record<Term, ApiTerm> = { T1: 1, T2: 2, T3: 3, SUMMER: "summer" };
+const TERM_TO_API: Record<Term, ApiTerm> = { T1: 1, T2: 2, T3: 3 };
 
 export function termFromApi(term: ApiTerm): Term {
-  return term === 1 ? "T1" : term === 2 ? "T2" : term === 3 ? "T3" : "SUMMER";
+  return term === 1 ? "T1" : term === 2 ? "T2" : "T3";
 }
 
 /** Drop keys whose value is null so optional fields come out as `undefined` on the client. */

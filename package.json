@@ -12,6 +12,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
+    "files:to-s3": "tsx src/scripts/files-to-s3.ts",
+    "files:cleanup": "tsx src/scripts/files-cleanup.ts",
     "db:studio": "prisma studio"
   },
   "repository": {
@@ -26,6 +28,8 @@
   },
   "homepage": "https://github.com/YwThammatorn/HWAI-backend#readme",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1163.0",
+    "@aws-sdk/lib-storage": "^3.1163.0",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "cors": "^2.8.6",

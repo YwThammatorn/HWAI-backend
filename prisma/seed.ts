@@ -4,8 +4,10 @@ import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { prisma } from "../src/lib/prisma.js";
 import { termFromApi, type ApiTerm } from "../src/lib/serialize.js";
-import { enrollmentStatus, submissionStatus } from "../src/lib/content.js";
+import { submissionStatus } from "../src/lib/content.js";
 import type { Prisma } from "../src/generated/prisma/client.js";
+import { sameCriteria, syncCriteria, toCriteria, withCurrentVersion, type CriterionInput } from "../src/lib/rubrics.js";
+import { applyCriterionData } from "../src/lib/scores.js";
 
 function load<T>(file: string): T {
   return JSON.parse(readFileSync(new URL(`./seed-data/${file}`, import.meta.url), "utf8")) as T;
@@ -179,23 +181,11 @@ async function seedCourseContent() {
     const keep = roster.filter((x) => x.courseId === courseId).map((x) => x.studentId as string);
     await prisma.enrollment.deleteMany({ where: { courseId, studentId: { notIn: keep } } });
   }
-  // A number is unique per course: clear the mock students' old numbers first, so moving one onto a number
-  // another mock student is leaving never collides.
   for (const e of roster) {
-    await prisma.enrollment.updateMany({
-      where: { courseId: e.courseId as string, studentId: e.studentId as string },
-      data: { sequenceNumber: null },
-    });
-  }
-  for (const e of roster) {
-    // Name and email in the mock are the student's own — a roster row only links course and student.
-    const { id, courseId, studentId, sequenceNumber, enrollmentStatus: s } = e as Row & {
-      courseId: string; studentId: string; sequenceNumber?: number; enrollmentStatus?: string;
-    };
-    const data = {
-      sequenceNumber: sequenceNumber ?? null,
-      enrollmentStatus: s === undefined ? undefined : enrollmentStatus.toDb(s as "enrolled" | "withdrawn" | "added-midterm"),
-    };
+    // Name and email in the mock are the student's own — a roster row only links course and student. The
+    // mock's sequenceNumber is skipped (rosters are listed by student ID); an older "added-midterm" is enrolled.
+    const { id, courseId, studentId, enrollmentStatus: s } = e as Row & { courseId: string; studentId: string; enrollmentStatus?: string };
+    const data = { enrollmentStatus: s === undefined ? undefined : s === "withdrawn" ? ("withdrawn" as const) : ("enrolled" as const) };
     await prisma.enrollment.upsert({
       where: { courseId_studentId: { courseId, studentId } },
       create: { id, courseId, studentId, ...data },
@@ -208,49 +198,81 @@ async function seedCourseContent() {
   }
   for (const a of assignments) {
     // rubricIds isn't stored: the API derives it from the rubrics
-    const { attachments, dueDate, createdAt, updatedAt, rubricIds: _derived, ...rest } = a;
+    const { attachments: _attachments, dueDate, createdAt, updatedAt, rubricIds: _derived, ...rest } = a;
     const data = {
       ...(rest as unknown as Prisma.AssignmentCreateManyInput),
-      attachments: json(attachments),
-      dueDate: date(dueDate) ?? null,
+      dueAt: typeof dueDate === "string" ? new Date(`${dueDate.slice(0, 10)}T23:59:59+07:00`) : null, // a date in the mock data = the end of that day, Thai time
       createdAt: date(createdAt),
       updatedAt: date(updatedAt),
     };
     await prisma.assignment.upsert({ where: { id: a.id }, create: data, update: data });
   }
+  // CLOs before rubrics (a criterion links to its CLOs) ...
+  for (const c of clos) {
+    const data = c as unknown as Prisma.CloCreateManyInput;
+    await prisma.clo.upsert({ where: { id: c.id }, create: data, update: data });
+  }
+  // ... a rubric is its row plus version 1 with its criteria as rows (an existing rubric has its current version brought up to the mock)
   for (const r of rubrics) {
-    const data = { ...(r as unknown as Prisma.RubricCreateManyInput), criteria: r.criteria as Prisma.InputJsonValue };
-    await prisma.rubric.upsert({ where: { id: r.id }, create: data, update: data });
+    const { criteria, ...fields } = r as unknown as Prisma.RubricCreateManyInput & { criteria: CriterionInput[] };
+    const data = { ...fields, createdAt: date(fields.createdAt), updatedAt: date(fields.updatedAt) };
+    await prisma.$transaction(async (tx) => {
+      const rubric = await tx.rubric.upsert({ where: { id: r.id }, create: data, update: data, include: withCurrentVersion });
+      // already as the mock has it: leave the rows alone (re-running the seed is then quick)
+      if (rubric.currentVersion && sameCriteria(toCriteria(rubric.currentVersion.criteria), criteria)) return;
+      const courseId = (await tx.assignment.findUniqueOrThrow({ where: { id: rubric.assignmentId }, select: { courseId: true } })).courseId;
+      let versionId = rubric.currentVersionId;
+      if (!versionId) {
+        versionId = (await tx.rubricVersion.create({ data: { rubricId: rubric.id, versionNo: 1, createdAt: date(fields.createdAt) } })).id;
+        await tx.rubric.update({ where: { id: rubric.id }, data: { currentVersionId: versionId } });
+      }
+      await syncCriteria(tx, versionId, courseId, criteria);
+    });
+  }
+  // the marks already in the database, so a submission that has them as the mock says is not written again
+  const haveMarks = new Map<string, Map<string, string>>();
+  for (const m of await prisma.criterionScore.findMany({ where: { source: "instructor" }, select: { submissionId: true, score: true, comment: true, criterion: { select: { criterionKey: true } } } })) {
+    (haveMarks.get(m.submissionId) ?? haveMarks.set(m.submissionId, new Map()).get(m.submissionId)!).set(m.criterion.criterionKey, `${m.score}|${m.comment}`);
   }
   for (const s of submissions) {
     // studentName / email in the mock are the student's own — the API reads them from the account
-    const { status, attachments, criterionComments, criterionScores, studentName: _n, email: _e, ...rest } = s;
+    const { status, attachments: _attachments, criterionComments, criterionScores, externalUseConsent: _c, studentName: _n, email: _e, ...rest } = s;
     const data = {
       ...(rest as unknown as Prisma.SubmissionCreateManyInput),
       status: submissionStatus.toDb(status as "not_graded" | "need_review" | "graded"),
-      attachments: json(attachments),
-      criterionComments: json(criterionComments),
-      criterionScores: json(criterionScores),
     };
     // Keyed on (assignment, student) — the real uniqueness — so a submission someone already made in the
     // database under another id gets updated instead of tripping the unique constraint.
     const { id, ...changes } = data;
-    await prisma.submission.upsert({
+    const row = await prisma.submission.upsert({
       where: { assignmentId_studentId: { assignmentId: data.assignmentId, studentId: data.studentId } },
       create: data,
       update: changes,
+      select: { id: true },
     });
     void id;
+    // the marks are rows of criterion_scores (no history for seed data); the totals above are the mock's own
+    const want = new Map<string, string>();
+    for (const key of new Set([...Object.keys((criterionScores as object) ?? {}), ...Object.keys((criterionComments as object) ?? {})])) {
+      want.set(key, `${(criterionScores as Record<string, number> | undefined)?.[key] ?? null}|${(criterionComments as Record<string, string> | undefined)?.[key] ?? null}`);
+    }
+    const have = haveMarks.get(row.id) ?? new Map<string, string>();
+    const same = want.size === have.size && [...want].every(([k, v]) => have.get(k) === v);
+    if (!same) {
+      await prisma.$transaction(async (tx) => {
+        await applyCriterionData(tx, {
+          submissionId: row.id, assignmentId: data.assignmentId, actorUserId: null, log: false,
+          data: { criterionScores: (criterionScores as Record<string, number>) ?? {}, criterionComments: (criterionComments as Record<string, string>) ?? {} },
+          client: {},
+        });
+      });
+    }
   }
   // [15] / [16] / [21] replace every submission of their assignments — drop what earlier seeds left behind there.
   const ownedAssignments = new Set([...flow.assignments, ...(uxui.assignments ?? []), ...(years.assignments ?? [])].map((a) => a.id));
   for (const assignmentId of ownedAssignments) {
     const keep = submissions.filter((x) => x.assignmentId === assignmentId).map((x) => x.studentId as string);
     await prisma.submission.deleteMany({ where: { assignmentId, studentId: { notIn: keep } } });
-  }
-  for (const c of clos) {
-    const data = c as unknown as Prisma.CloCreateManyInput;
-    await prisma.clo.upsert({ where: { id: c.id }, create: data, update: data });
   }
   return (
     `${roster.length} roster entries, ${categories.length} grading categories, ${assignments.length} assignments, ` +

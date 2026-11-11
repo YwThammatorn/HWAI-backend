@@ -9,37 +9,39 @@ import type { Prisma } from "../generated/prisma/client.js";
 import { enrollmentStatus, idOverride, toEnrollment, withStudent } from "../lib/content.js";
 import { courseFilter, requireMember, requireStaff, visibleCourses } from "../lib/access.js";
 import { principalOf } from "../lib/auth.js";
+import { writeAudit } from "../lib/audit.js";
 
 export const enrollmentsRouter = Router();
 
-const statusSchema = z.enum(["enrolled", "withdrawn", "added-midterm"]);
-// Accepted for older clients and ignored: a roster row shows the student's own name and email.
+const statusSchema = z.enum(["enrolled", "withdrawn"]); // "added-midterm" is gone → 400
+// Accepted for older clients and ignored: a roster row shows the student's own name and email, and has no
+// number of its own (rosters are listed by student ID).
 const ignored = {
   name: z.string().optional(),
   firstName: z.string().optional(),
   lastName: z.string().optional(),
   email: z.string().optional(),
+  sequenceNumber: z.unknown().optional(),
 };
 export const enrollmentCreate = z.object({
   ...idOverride,
   studentId: z.string().trim().min(1),
   ...ignored,
-  sequenceNumber: z.number().int().positive().nullish(),
   enrollmentStatus: statusSchema.nullish(),
 });
-// What a roster row can change: its number and status. (studentId is accepted and ignored too — moving
-// a row to another student is enrolling someone else.)
+// What a roster row can change: its status. (studentId is accepted and ignored too — moving a row to another
+// student is enrolling someone else.)
 export const enrollmentUpdate = z.object({
   studentId: z.string().optional(),
   ...ignored,
-  sequenceNumber: z.number().int().positive().nullish(),
   enrollmentStatus: statusSchema.nullish(),
 });
 
 const toDbStatus = (s: z.infer<typeof statusSchema> | null | undefined) =>
   s === undefined ? undefined : s === null ? null : enrollmentStatus.toDb(s);
 
-const order = [{ courseId: "asc" as const }, { sequenceNumber: "asc" as const }, { createdAt: "asc" as const }];
+// Rosters are listed by student ID.
+const order = [{ courseId: "asc" as const }, { studentId: "asc" as const }];
 
 // Every roster the caller can see (their courses' — classmates included, for forming teams); the
 // frontend's StudentProvider keeps one flat list.
@@ -89,14 +91,12 @@ type Rejected =
   | { studentId: string; reason: "not_in_system" }
   | { studentId: string; program: string; sectionProgram: string; reason: "wrong_program" };
 
-// Takes an array (single enrol and CSV import share it). Numbering continues after the highest number
-// on the roster, and a student added to a non-empty roster counts as "added-midterm" — unless the client
-// says otherwise (the same rule as the frontend's StudentProvider).
+// Takes an array (single enrol and CSV import share it). A new roster row is "enrolled" unless the client
+// says "withdrawn" — someone added mid-term is no different.
 // Only students who have an account can be enrolled, and only into a section of their program. The rest
 // go in and the response lists every refused row — 201 { enrolled, rejected } (rejected is [] when all
 // went in), or 422 when nobody could be enrolled. Refused: "not_in_system" (no such student) or
-// "wrong_program". A student already on the roster, or a number already taken, rejects the whole batch
-// (409).
+// "wrong_program". A student already on the roster rejects the whole batch (409).
 enrollmentsRouter.post("/courses/:courseId/students", async (req, res) => {
   const courseId = req.params.courseId;
   await requireStaff(req, courseId, "canManageRoster");
@@ -104,9 +104,6 @@ enrollmentsRouter.post("/courses/:courseId/students", async (req, res) => {
   const { created, rejected } = await prisma.$transaction(async (tx) => {
     let pinned = await sectionProgram(tx, courseId);
     const programs = await programsOf(tx, items.map((i) => i.studentId));
-    const existing = await tx.enrollment.count({ where: { courseId } });
-    const max = await tx.enrollment.aggregate({ where: { courseId }, _max: { sequenceNumber: true } });
-    let nextSeq = (max._max.sequenceNumber ?? 0) + 1;
     const created = [];
     const rejected: Rejected[] = [];
     for (const item of items) {
@@ -120,21 +117,23 @@ enrollmentsRouter.post("/courses/:courseId/students", async (req, res) => {
         continue;
       }
       pinned ??= program;
-      const sequenceNumber = item.sequenceNumber ?? nextSeq;
-      nextSeq = Math.max(nextSeq, sequenceNumber + 1);
       created.push(
         await tx.enrollment.create({
           data: {
             ...(item.id && { id: item.id }),
             courseId,
             studentId: item.studentId,
-            sequenceNumber,
-            enrollmentStatus: toDbStatus(item.enrollmentStatus) ?? (existing > 0 ? "addedMidterm" : "enrolled"),
+            enrollmentStatus: toDbStatus(item.enrollmentStatus) ?? "enrolled",
           },
           include: withStudent,
         }),
       );
     }
+    await writeAudit(tx, req, {
+      action: created.length > 1 || rejected.length > 0 ? "roster.import" : "roster.add",
+      entityType: "course", entityId: courseId, courseId,
+      after: { enrolled: created.map((c) => c.studentId), rejected: rejected.map((r) => ({ studentId: r.studentId, reason: r.reason })) },
+    });
     return { created, rejected };
   });
   if (created.length === 0 && rejected.length > 0) {
@@ -147,6 +146,8 @@ enrollmentsRouter.post("/courses/:courseId/students", async (req, res) => {
     res.status(422).json({ error, rejected });
     return;
   }
+  // in roster order (by student ID), whatever order they were sent in
+  created.sort((a, b) => a.studentId.localeCompare(b.studentId));
   res.status(201).json({ enrolled: created.map(toEnrollment), rejected });
 });
 
@@ -158,10 +159,10 @@ async function courseOfEnrollment(id: string) {
 
 enrollmentsRouter.patch("/students/:id", async (req, res) => {
   await requireStaff(req, await courseOfEnrollment(req.params.id), "canManageRoster");
-  const { sequenceNumber, enrollmentStatus: status } = parse(enrollmentUpdate, req.body);
+  const { enrollmentStatus: status } = parse(enrollmentUpdate, req.body);
   const row = await prisma.enrollment.update({
     where: { id: req.params.id },
-    data: { sequenceNumber, enrollmentStatus: toDbStatus(status) },
+    data: { enrollmentStatus: toDbStatus(status) },
     include: withStudent,
   });
   res.json(toEnrollment(row));

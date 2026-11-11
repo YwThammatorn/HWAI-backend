@@ -120,6 +120,22 @@ export async function requireMember(req: Request, courseId: string): Promise<Cou
   return access;
 }
 
+/**
+ * Grading is any staff's job, with one limit: a TA who has been given assignments to grade in the course (a grading
+ * assignment) may write grades only on those. A TA with none given, a teacher, a co-teacher and an admin may grade any.
+ */
+export async function requireMayGrade(req: Request, courseId: string, assignmentId: string): Promise<void> {
+  const p = principalOf(req);
+  if (p.admin) return;
+  const role = await prisma.sectionRole.findUnique({ where: { courseId_userId: { courseId, userId: p.userId } }, select: { role: true } });
+  if (role?.role !== "ta") return;
+  const given = await prisma.gradingAssignment.findUnique({
+    where: { courseId_taUserId: { courseId, taUserId: p.userId } },
+    select: { assignments: { where: { assignmentId }, select: { assignmentId: true } } },
+  });
+  if (given && given.assignments.length === 0) throw forbidden("This assignment was not given to you to grade");
+}
+
 // ── Finding the course a row belongs to ──────────────────────────────────────
 
 const notFound = (what: string) => new HttpError(404, `${what} not found`);

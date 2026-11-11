@@ -68,7 +68,7 @@ frontend ต้องรันที่ origin ที่อยู่ใน `CORS
 | admin | ทุกอย่าง |
 | ทุกคนที่เข้าสู่ระบบ | อ่านรายวิชา, หลักสูตร, รายชื่ออาจารย์; อัปโหลด / เปิดไฟล์; ลบไฟล์ที่ตัวเองอัปโหลด |
 | อาจารย์ของวิชา (section role `teacher` ที่ admin assign) / co-teacher | ทุกอย่างในวิชานั้น |
-| TA (`section_roles`) | ตรวจงาน, เลือกโหมดตรวจ, Calibration — สิทธิ์มาจาก role อย่างเดียว: ไม่มีสิทธิ์จัดการรายชื่อ + ผู้ร่วมสอน (`canManageRoster`), ตั้งค่าวิชา / งาน / rubric / หมวดคะแนน / CLO (`canEditSettings`) และประกาศคะแนน (`canPublishScores`) |
+| TA (`section_roles`) | ตรวจงาน, เลือกโหมดตรวจ, Calibration — สิทธิ์มาจาก role อย่างเดียว: ไม่มีสิทธิ์จัดการรายชื่อ + ผู้ร่วมสอน (`canManageRoster`), ตั้งค่าวิชา / งาน / rubric / หมวดคะแนน / CLO (`canEditSettings`) และประกาศคะแนน (`canPublishScores`) · ถ้าอาจารย์มอบงานให้ TA คนนั้นตรวจในวิชา (grading assignment) TA ตรวจ / แก้คะแนนได้เฉพาะงานที่ได้รับมอบ (403 กับงานอื่น) ถ้าไม่มี record = ตรวจได้ทุกงานเหมือนเดิม (อ่านข้อมูลยังเห็นทั้งวิชา) |
 | อาจารย์ (ทุกคน) | ใช้คลัง rubric; เห็นรายชื่อนักศึกษาทั้งหมด (ไว้เพิ่มเข้าวิชา / เลือก TA) |
 | นักศึกษา | อ่านข้อมูลวิชาที่ลงทะเบียน (รายชื่อเพื่อน, งาน, rubric, ทีม, CLO); ส่ง / ส่งซ้ำงานของตัวเอง หรือของเพื่อนร่วมทีมในงานกลุ่ม — ผู้ส่ง, ชื่อ, เวลา, คะแนน, สถานะ เซิร์ฟเวอร์กำหนดเอง ส่งซ้ำได้แค่ไฟล์/ลิงก์ และส่งซ้ำงานที่ตรวจแล้วไม่ได้; ตั้งทีมที่ตัวเองอยู่ / ออกจากทีม; เห็นข้อมูลนักศึกษาของตัวเองเท่านั้น |
 
@@ -142,22 +142,30 @@ Response shape ตรงกับ type ใน `HWAI-frontend/src/lib/*.ts` (fiel
 | รายชื่อนักศึกษาในวิชา | `GET /students` | `GET /courses/:courseId/students` | `POST /courses/:courseId/students` (array → `{ enrolled, rejected }`) | `PATCH`/`DELETE /students/:id` |
 | หมวดคะแนน | `GET /grading-categories` | `GET /courses/:courseId/grading-categories` | `POST` ที่เดียวกัน | `PATCH`/`DELETE /grading-categories/:id` |
 | งาน | `GET /assignments` | `GET /courses/:courseId/assignments` | `POST` ที่เดียวกัน | `GET`/`PATCH`/`DELETE /assignments/:id` |
-| rubric | `GET /rubrics` | `GET /assignments/:id/rubrics` | `POST` ที่เดียวกัน | `PATCH`/`DELETE /rubrics/:id` |
+| rubric | `GET /rubrics` | `GET /assignments/:id/rubrics` | `POST` ที่เดียวกัน | `PATCH`/`DELETE /rubrics/:id` · `GET /rubrics/:id/versions` (staff: ทุกเวอร์ชัน `[{ id, versionNo, current, createdAt, createdBy, criteria }]` เก่า -> ใหม่) |
 | งานที่ส่ง | `GET /submissions` | `GET /assignments/:id/submissions` | `POST` ที่เดียวกัน (1 ครั้ง/คน/งาน, ซ้ำ = 409) | `PATCH /submissions/:id` |
 | ทีม | `GET /student-groups` | `GET /assignments/:id/groups` | `POST` ที่เดียวกัน (ไม่เกิน `maxGroupSize`) | `PATCH`/`DELETE /student-groups/:id` |
 | ผู้ร่วมสอน (section roles) | `GET /section-roles` | `GET /courses/:courseId/roles` | `POST` ที่เดียวกัน (`accountId` = id นักศึกษาสำหรับ TA / id อาจารย์สำหรับ co-teacher, 1 role ต่อคนต่อวิชา) | `DELETE /section-roles/:id` |
 | CLO | `GET /clos` | `GET /courses/:courseId/clos` | `POST` ที่เดียวกัน | `PATCH`/`DELETE /clos/:id` |
 | คลัง rubric | `GET /rubric-library` | `GET /rubric-library?courseTemplateId=` (วิชานั้น + ที่ใช้ได้ทุกวิชา) | `POST /rubric-library` | `PATCH` (เปลี่ยนชื่อ) / `DELETE /rubric-library/:id` |
+| การมอบงานให้ TA ตรวจ | `GET /grading-assignments` | `GET /courses/:courseId/grading-assignments` | `POST /courses/:courseId/grading-assignments` `{ taAccountId, scope: { type: "assignments", assignmentIds } }` (1 record ต่อ TA ต่อวิชา ซ้ำ = 409; `taAccountId` ต้องเป็น TA ของวิชา และงานต้องเป็นของวิชานั้น ไม่งั้น 400) | `PATCH`/`DELETE /grading-assignments/:id` · `DELETE /courses/:courseId/grading-assignments?taAccountId=` (เอางานคืนในวิชา) · `DELETE /grading-assignments?taAccountId=` (ทุกวิชาที่ผู้เรียกมี `canEditSettings`) |
+| ประวัติคะแนน | — | `GET /submissions/:id/score-history` (staff ของวิชา; เก่า -> ใหม่) | — | — |
+| audit log | `GET /audit-logs?courseId=&entityType=&entityId=&action=&actorUserId=&before=&limit=` (admin ทั้งหมด; ผู้สอน / co-teacher เฉพาะวิชาตัวเอง; ใหม่ -> เก่า) | — | — | — |
 | Calibration | `GET /calibration-runs` | `GET /calibration-runs?assignmentId=` | `PUT /calibration-runs/:id` (สร้างหรือแทนที่ทั้ง run) | `DELETE /calibration-runs/:id` |
 
-field เกี่ยวกับ AI: งานมี `gradingMode` (`"ai"`/`"manual"` — อาจารย์เลือกตอนเริ่มตรวจ), งานที่ส่งมี `aiCriterionScores` (คะแนนรายเกณฑ์ที่ AI ให้),
-rubric มี `aiOffsets` (ค่าปรับ AI จากหน้า Calibration) และเกณฑ์แต่ละข้อมี `cloIds` (CLO ที่เกณฑ์นั้นวัด)
+field เกี่ยวกับ AI: งานมี `gradingMode` (`"ai"`/`"manual"` — อาจารย์เลือกตอนเริ่มตรวจ), งานที่ส่งมี `aiCriterionScores` (คะแนนรายเกณฑ์ที่ AI ให้ — เก็บเป็นแถวใน `criterion_scores` ดู "ข้อมูลเป็นตาราง" ด้านล่าง) คู่กับ `aiEvidence` (เหตุผลรายเกณฑ์พร้อมจุดที่ AI ดูในงาน — `refs[].frameId` ต้องเป็น frame ของ snapshot ของงานนั้น ไม่งั้น 400 `{ criterionId: { reason ≤ 2,000 ตัวอักษร, refs: [{ frameId, label?, box?: { x, y, w, h } เป็นสัดส่วน 0..1 }] } }` — แทน `aiCriterionReasons` เดิม migration แปลงข้อความเดิมเป็น `reason` กับ `refs: []`; ไม่มี `aiCriterionReasons` ใน API แล้ว; ล้าง `aiCriterionScores` เป็น null แล้ว `aiEvidence` ถูกล้างตาม ส่งซ้ำ (resubmission) ล้างทั้งคู่),
+เกณฑ์ของ rubric แต่ละข้อมี `cloIds` (CLO ที่เกณฑ์นั้นวัด — แถวใน `criterion_clos`); rubric มี `versionNo` / `version` (เลขเวอร์ชันของ criteria ที่ใช้อยู่ — สองชื่อค่าเดียวกัน) และ `currentVersionId`; งานที่ส่งมี `rubricVersionId` (เวอร์ชันที่ใช้ตรวจ; ไม่มี = ยังไม่มีคะแนนรายเกณฑ์)
 
-งานยังมี `latePolicy` (ส่งช้าได้ถึงวันไหน หักคะแนนแบบไหน — `{ closeDate, mode: none|perDay|tiers|flat, unit: percent|points, amount?, cap?, tiers? }`;
-ตรวจรูปแบบตามที่ frontend ตรวจ: `closeDate` ต้องหลัง `dueDate`, percent ไม่เกิน 100 ฯลฯ ไม่งั้น 400; เก็บเฉพาะ field ที่ mode ใช้ tiers เรียงแล้ว;
+งานมีกำหนดส่งเป็น **เวลา** `dueAt` (ISO, ถึงนาที — เก็บเป็น `due_at timestamptz`) พร้อม `dueDate` (`YYYY-MM-DD` ตามเวลาไทยของ `dueAt` ไว้ช่วงเปลี่ยนผ่าน) ส่งมาได้ทั้งสองแบบ `dueAt` มาก่อน; ส่งมาแค่ `dueDate` = สิ้นวันนั้น (23:59:59 เวลาไทย) ข้อมูลเดิมที่เป็นวันที่ถูกแปลงแบบนี้ ลบกำหนดส่ง (`null`) แล้ว `latePolicy` ถูกล้างตาม
+
+งานยังมี `latePolicy` (ส่งช้าได้ถึงเมื่อไหร่ หักคะแนนแบบไหน — `{ closeAt, closeDate, mode: none|perDay|tiers|flat, unit: percent|points, amount?, cap?, tiers? }` เวลาปิดรับเก็บที่ `late_close_at timestamptz` ส่งได้ทั้ง `closeAt` (ถึงนาที) และ `closeDate` (สิ้นวันนั้นเวลาไทย) `closeAt` มาก่อน;
+ตรวจรูปแบบตามที่ frontend ตรวจ: เวลาปิดรับต้องหลัง `dueAt`, percent ไม่เกิน 100 ฯลฯ ไม่งั้น 400; เก็บเฉพาะ field ที่ mode ใช้ tiers เรียงแล้ว;
 ส่ง `null` = ไม่มี; เป็นการตั้งค่ารายวิชา ต้องมี `canEditSettings`) — backend แค่เก็บไว้ การหักคะแนน frontend คำนวณเอง (`finalScoreOf`)
 และยังไม่บังคับช่วงเวลาส่งงาน/เริ่มตรวจฝั่ง server · `rubricRestartedAt` (เวลาที่ rubric ถูกแก้ระหว่างตรวจจนคะแนนถูกล้าง) — frontend ตั้งและล้างเอง
 (หลัง AI ตรวจงานที่รออยู่ใหม่) staff คนไหนก็แก้ได้ (เช่น TA ที่สั่ง AI ตรวจใหม่)
+
+rubric มี `sourceRubricId` (rubric ที่คัดลอกมา — FK, ลบต้นทางแล้วกลายเป็น null) · งานที่ส่งมี `late: true` เมื่อส่งหลัง `dueAt` (คำนวณตอนส่งออก ไม่ได้เก็บ;
+งานสอบ / ไม่มีกำหนดส่งไม่นับ) — นักศึกษาไม่เห็น `aiCriterionScores` / `aiEvidence` เลย (ประกาศผลแล้วก็ไม่เห็น) และส่งเองไม่ได้ (403) · **ไม่มี AI offset แล้ว** — `aiOffsets` (rubric), `aiOffsetsUsed` (งานที่ส่ง), `appliedAt` / `appliedOffsets` (calibration run) ถูกตัดทั้งระบบ (migration `20261120100000_drop_ai_offsets`); ถ้า client เก่ายังส่งมาจะรับไว้แต่เมิน ไม่อยู่ในคำตอบ (ไม่ใช่ 400) · `snapshot` (สำเนาของไฟล์ Figma ที่ลิงก์ไว้ ณ เวลาส่ง: **JSON ของไฟล์ Figma** ไม่ใช่รูป `{ takenAt, sourceUrl?, figmaFileKey?, figmaVersion?, document, frames: [{ id, name, width?, height? }] }` — `document` เป็น `/api/files/<id>` ของไฟล์ JSON (`application/json`) ที่อัปโหลดผ่าน `POST /files` ก่อน (ส่งเป็น id เปล่าก็ได้) ไม่ใช่ไฟล์ในระบบ / ไม่ใช่ JSON → 400; `frames[].id` คือ node id ของ Figma (เช่น `"12:34"`) ถ้า client เก่าส่ง `frames[].image` มาจะถูกเมิน; เก็บเป็น `submission_snapshots` (ชี้ไฟล์ JSON ใน bucket ผ่าน `files`) + `snapshot_frames`; ไฟล์ที่เป็น document ของ snapshot ลบไม่ได้ → 409) เป็นของ submission: regrade ไม่ล้าง, resubmission ล้าง; staff เขียนได้ (ผ่าน POST/PATCH), นักศึกษาเขียนไม่ได้ (403) นักศึกษาอ่านของตัวเองกับเพื่อนร่วมทีมได้ แต่ของคนอื่น (ที่เห็นได้หลังประกาศผล) ไม่มี · **งานต่อไป:** ให้ server ดึงไฟล์ Figma เองตอนส่ง — ตอนนี้ยังไม่ทำ ฟิลด์ยังว่างจนกว่า staff / frontend mock จะเขียน รูปแบบที่คาดไว้: ตั้ง `FIGMA_TOKEN` (personal access token) ใน `.env`; ตอนนักศึกษาส่งงานที่มีลิงก์ Figma ดึง key จาก URL (`/file/<key>/…` หรือ `/design/<key>/…`) แล้วเรียก `GET https://api.figma.com/v1/files/<key>` (header `X-Figma-Token`); เอา response ทั้งก้อนเก็บลง bucket เป็นไฟล์ `application/json` ผ่านตาราง `files` (`document_file_id`); `figma_file_key` = key, `figma_version` = `version` (หรือ `lastModified`) ที่ Figma ตอบ, `source_url` = ลิงก์ที่นักศึกษาส่ง, `taken_at` = เวลาที่ดึง; `snapshot_frames` สร้างจาก node ชนิด `FRAME` ระดับบนของแต่ละ page (`document.children[].children[]` ที่ `type == "FRAME"`): `frame_key` = `id` (เช่น `"12:34"`), `name`, `width` / `height` จาก `absoluteBoundingBox`; ส่งซ้ำ = ล้าง snapshot แล้วดึงใหม่ (ไฟล์ JSON เดิมไม่ถูกลบทันที กลายเป็นไฟล์ที่ไม่มีอะไรอ้างอิง ให้ `npm run files:cleanup` รายงาน / ลบเมื่อสั่ง) ถ้า Figma ตอบผิดพลาด (ไม่มีสิทธิ์ / rate limit) ให้งานยังส่งได้โดยไม่มี snapshot · calibration run ยังเก็บ sample / `teacherLevels` / `blind` / `sawAi` ตามเดิม · คะแนนรวมของงาน (`instructorScore` / `aiScore`) server คำนวณจากผลรวม `criterionScores` / `aiCriterionScores` เสมอเมื่อมีคะแนนรายเกณฑ์ (ค่าที่ client ส่งมาถูกเมิน; ไม่มีคะแนนรายเกณฑ์ เช่น งานสอบ = รับคะแนนรวมที่ส่งมา; ค่ารายเกณฑ์ต้องเป็นตัวเลข ≥ 0) · `externalUseConsent` เลิกใช้แล้ว (รับไว้แต่เมิน ไม่อยู่ใน response) · ผล Calibration มี `blind` / `sawAi` (ไม่มี = ไม่ blind)
 
 ลบงาน → rubric, งานที่ส่ง และทีมของงานนั้นถูกลบตาม · ลบรายวิชา → เนื้อหาทั้งหมดของรายวิชาถูกลบตาม · ลบหมวดคะแนน → งานยังอยู่แค่ไม่มีหมวด
 
@@ -166,17 +174,95 @@ rubric มี `aiOffsets` (ค่าปรับ AI จากหน้า Calibr
 `POST /courses/:courseId/students` เพิ่มเฉพาะคนที่**มีบัญชีนักศึกษาอยู่แล้ว**และสาขาตรง แล้วตอบ `201 { enrolled, rejected }` — คนที่ไม่ถูกเพิ่ม
 อยู่ใน `rejected` พร้อม `reason`: `"not_in_system"` (ไม่มีบัญชี) หรือ `"wrong_program"` (มี `program`, `sectionProgram`); ถ้าไม่มีใครเพิ่มได้เลยตอบ `422 { error, rejected }`
 รายชื่อในวิชาเก็บแค่ว่าใครอยู่วิชาไหน — ชื่อและอีเมลอ่านจากบัญชีนักศึกษา (แก้ชื่อที่บัญชีแล้วทุกวิชาเปลี่ยนตาม; ลบบัญชีแล้วหายจากทุกวิชา)
-เลขลำดับไม่ซ้ำในวิชาเดียวกัน คนใหม่ได้เลขสูงสุด + 1
+รายชื่อในวิชาเรียงตามรหัสนักศึกษา (ไม่มีเลขลำดับ) · สถานะมีแค่ `enrolled` / `withdrawn` (ไม่มีค่า = enrolled; คนที่เพิ่มกลางเทอมก็เป็น enrolled — `"added-midterm"` = 400)
+
+### ข้อมูลเป็นตาราง (ไม่ใช่ JSON) — สัญญา API ยังเป็นรูปเดิม
+
+ตามความเห็นอาจารย์ที่ปรึกษาเรื่อง ER: คะแนนรายเกณฑ์ ผล AI เกณฑ์ใน rubric ไฟล์แนบ และ snapshot เคยเป็น jsonb จึงถามไม่ได้ว่า AI กับอาจารย์ให้คะแนนตรงกันแค่ไหนรายเกณฑ์
+หรือนักศึกษากี่ % ผ่าน CLO แต่ละข้อ ตอนนี้เก็บเป็นตาราง แล้วประกอบเป็น JSON รูปเดิมตอนตอบ (`rubric.criteria` ยังเป็น array, `criterionScores` / `aiCriterionScores` /
+`criterionComments` ยังเป็น record, `attachments` ยังเป็น array) — frontend ไม่ต้องแก้ ฟิลด์ใหม่ที่เพิ่มเป็น optional
+
+| เรื่อง | ตาราง | หมายเหตุ |
+|---|---|---|
+| rubric เป็นเวอร์ชัน | `rubric_versions`, `rubric_criteria`, `rubric_levels`, `criterion_clos` | `rubrics.current_version_id` ชี้เวอร์ชันที่ใช้; id ของเกณฑ์ที่ frontend ใช้คือ `criterion_key` (unique ภายในเวอร์ชัน, เท่ากันข้ามเวอร์ชัน) |
+| คะแนนรายเกณฑ์ | `criterion_scores` (ต่อ งาน × เกณฑ์ × `source` ai/instructor: `score`, `level_index`, `comment` ของอาจารย์ / `reason` ของ AI), `ai_evidence_refs` (จุดที่ AI ดู: frame + box) | `submissions.rubric_version_id` = เวอร์ชันที่ใช้ตรวจ; `instructor_score` / `ai_score` ยังเป็นคอลัมน์ที่ server คำนวณ (ผลรวมแถว; งานสอบ / ไม่มี rubric มีแต่คะแนนรวม) |
+| ประวัติคะแนน | `score_changes` (append-only) | ทุกการเปลี่ยนคะแนนรายเกณฑ์และคะแนนรวม: ใคร, เก่า -> ใหม่ (คะแนน + ระดับ), เหตุผล, เมื่อไหร่ — เขียนใน transaction เดียวกับการเปลี่ยน |
+| audit log | `audit_logs` (append-only) | เหตุการณ์สำคัญ: ประกาศ / ยกเลิกประกาศ, สร้าง / แก้ / ลบ rubric (เวอร์ชันใหม่), เปลี่ยนกำหนดส่ง / นโยบายส่งช้า, เพิ่ม / ลบ section role, มอบ / ถอนงานให้ TA, ลบงาน / วิชา / นักศึกษา / ครู, นำเข้ารายชื่อ — `before` / `after` เป็น jsonb เพราะเป็นภาพข้อมูลขณะนั้น |
+| ไฟล์แนบ | `submission_attachments`, `assignment_attachments` | อัปโหลด = `file_id` (FK `files`, ไฟล์ที่ถูกใช้ลบไม่ได้ → 409) ลิงก์ = `url` อย่างใดอย่างหนึ่ง; `client_id` = id เดิมของ frontend |
+| snapshot | `submission_snapshots` (`document_file_id` → `files`, `figma_file_key`, `figma_version`, `taken_at`, `source_url`), `snapshot_frames` (`frame_key` = Figma node id, `name`, `position`, `width`, `height`) | JSON ของไฟล์ Figma เก็บใน bucket (ไม่ใช่ jsonb) frame ไม่มีรูป; `width` / `height` ใช้แปลง box 0..1 ของ `ai_evidence_refs` กลับเป็นพิกัด |
+| Calibration | `calibration_teacher_levels` | ระดับที่อาจารย์ให้ต่อ sample ต่อเกณฑ์ (`rubric_library_entries.criteria` ยังเป็น JSONB โดยตั้งใจ: เป็นแม่แบบที่ copy ไปสร้าง rubric ใหม่ ไม่มีอะไรอ้างอิงและไม่ถูก query รายเกณฑ์) |
+
+กติกาของ rubric เวอร์ชัน: **เวอร์ชันที่มีงานตรวจแล้วอ้างอยู่ (มีคะแนนรายเกณฑ์ หรือ status ไม่ใช่ not_graded) ห้ามแก้** — `PATCH /rubrics/:id` ที่เปลี่ยนเกณฑ์ (ชื่อ / คำอธิบาย / คะแนนเต็ม / น้ำหนัก / ระดับ /
+`cloIds`) จะสร้างเวอร์ชันใหม่แล้วชี้ไปที่นั่น งานที่ตรวจแล้วอยู่เวอร์ชันเดิม; ถ้ายังไม่มีใครตรวจ แก้เวอร์ชันปัจจุบันตรงๆ (เกณฑ์ที่ key เดิมคงแถวเดิม); เปลี่ยนแค่ชื่อ rubric ไม่สร้างเวอร์ชัน; ส่ง criteria
+เหมือนเดิมไม่ทำอะไร; ลบ rubric ที่มีงานตรวจแล้ว → 409. เมื่อ staff ให้คะแนนรายเกณฑ์ใหม่ งานย้ายไปเวอร์ชันปัจจุบัน (คะแนนอื่นพกตาม key ส่วนที่เกณฑ์หายไปถูกตัด และ `score_changes` บันทึกเป็น `rubric_restart`).
+**ให้คะแนนรายเกณฑ์ต้องใช้ key ของเกณฑ์ที่มีใน rubric ของงาน** (rubric ที่เก่าสุดของงาน, เวอร์ชันปัจจุบัน) ไม่งั้น 400 `Unknown criterion`; งานที่ไม่มี rubric (งานสอบ ฯลฯ) ส่งได้แค่คะแนนรวม.
+ระดับ (`level_index`, 0 = ดีสุด) server คำนวณจากคะแนน = ระดับที่คะแนนใกล้ที่สุดตามสูตรเดียวกับ frontend (`max × (n−1−i)/(n−1)` ปัดเศษ); `rubric_levels.points` เก็บคะแนนของระดับ.
+
+ประวัติ: `GET /submissions/:id/score-history` (staff ของวิชา) → `[{ id, criterionId (key; null = คะแนนรวม), criterionName, source, changedBy: {id,name}, oldScore, newScore, oldLevel, newLevel, reason, changedAt }]`;
+`source` = `ai` · `instructor` · `csv_import` (staff สร้างงานที่ส่งพร้อมคะแนน) · `resubmission_reset` (นักศึกษาส่งซ้ำ คะแนนถูกล้าง) · `rubric_restart` · `late_penalty` (ค่าใน enum ที่ยังไม่มีจุดเขียน: การหักคะแนนส่งช้า frontend คำนวณเองเพื่อแสดงผล ไม่ได้เก็บที่ backend). การล้างคะแนนผ่าน `PATCH /submissions/:id` บันทึกเป็น `instructor` / `ai` ตามปกติ ยกเว้นตอนที่ `assignment.rubricRestartedAt` ถูกตั้งอยู่ — บันทึกเป็น `rubric_restart`.
+
+#### ดูผลวิเคราะห์: view และ query ตัวอย่าง
+
+CLO หนึ่งข้อมี `pass_threshold` (0..1, ค่าเริ่มต้น 0.6; `passThreshold` ใน `/clos`): นักศึกษาผ่าน CLO เมื่อคะแนนของอาจารย์ในเกณฑ์ที่ผูกกับ CLO นั้นถึงสัดส่วนนี้ของคะแนนเต็มเกณฑ์เหล่านั้น (นับเฉพาะงานที่ status = graded)
+
+```sql
+-- AI กับอาจารย์ให้ระดับตรงกันกี่ % ต่อเกณฑ์ (รวมเวอร์ชันของ rubric ตาม criterion_key)
+SELECT assignment_id, criterion_key, criterion_name, pairs, exact_level_matches, exact_level_match_rate, mean_abs_diff_points, mean_abs_diff_levels
+FROM v_criterion_agreement WHERE course_id = '<courseId>' ORDER BY exact_level_match_rate;
+
+-- % นักศึกษาที่ผ่านแต่ละ CLO (ต่องาน) และทั้งวิชา
+SELECT clo_code, assignment_id, students, passed, pass_pct FROM v_clo_attainment WHERE course_id = '<courseId>' ORDER BY clo_code;
+SELECT clo_code, students, passed, pass_pct FROM v_clo_attainment_course WHERE course_id = '<courseId>' ORDER BY clo_code;
+
+-- ใครแก้คะแนนงานนี้ จากอะไรเป็นอะไร (เหมือน GET /submissions/:id/score-history)
+SELECT c.changed_at, u.name AS changed_by, c.criterion_key, c.source, c.old_score, c.new_score, c.old_level, c.new_level
+FROM score_changes c LEFT JOIN users u ON u.id = c.changed_by_user_id WHERE c.submission_id = '<submissionId>' ORDER BY c.changed_at;
+
+-- งานที่ตรวจด้วย rubric เวอร์ชันเก่า (ก่อนที่ rubric จะถูกแก้)
+SELECT s.id, v.version_no, r.name FROM submissions s JOIN rubric_versions v ON v.id = s.rubric_version_id JOIN rubrics r ON r.id = v.rubric_id
+WHERE v.id <> r.current_version_id;
+```
 
 ### ไฟล์
 
-ไฟล์เก็บในตาราง `files` ของ PostgreSQL (ไม่เกิน 10 MB ต่อไฟล์) — ไฟล์แนบที่ `source: "upload"` เก็บ id ของไฟล์ไว้ใน `ref`
+ตัวไฟล์เก็บใน **S3-compatible storage** — ใช้ **SeaweedFS** (S3 API ที่พอร์ต 8333) แต่โค้ดใช้แค่ S3 API มาตรฐานผ่าน `@aws-sdk/client-s3` ไม่ผูกกับเจ้าไหน (Garage, AWS S3 ฯลฯ ก็ใช้ได้)
+ส่วนตาราง `files` ใน PostgreSQL เก็บชื่อ ชนิด ขนาด คนอัปโหลด (`uploaded_by_user_id` → `users.id`, ผู้ใช้ถูกลบแล้วเป็น null) และ `storage_key`
+(`files/<id>`) ของ object — ไฟล์ **วิ่งผ่าน backend เสมอ** bucket เป็น private ไม่เปิดให้เบราว์เซอร์เข้าตรง ไม่เกิน 10 MB ต่อไฟล์ (สตรีมไป storage ไม่บัฟเฟอร์ทั้งไฟล์,
+เกินตอบ 413) ไฟล์แนบที่ `source: "upload"` เก็บ id ของไฟล์ไว้ใน `ref`
+
+ตั้งค่าใน `.env` (ดู `.env.example`): `S3_ENDPOINT` (`http://localhost:8333` สำหรับ SeaweedFS), `S3_REGION` (ค่าเริ่มต้น `us-east-1`), `S3_ACCESS_KEY`, `S3_SECRET_KEY`,
+`S3_BUCKET` (เช่น `hwai-files`) — ใช้ path-style addressing; ตอน start server ถ้ายังไม่มี bucket จะสร้างให้เองแบบ private (ถ้า storage ยังไม่พร้อม
+server ยัง start ได้ แต่อัปโหลด/ดาวน์โหลดตอบ 503 จนกว่าจะต่อได้)
+
+รัน SeaweedFS:
+- Docker: `cp seaweedfs-s3.example.json seaweedfs-s3.json` แล้วใส่ access key / secret ของตัวเองในไฟล์นั้น (ไฟล์นี้ไม่ขึ้น git) จากนั้น `docker compose up -d seaweedfs`
+  — ใช้ key/secret ชุดเดียวกันเป็น `S3_ACCESS_KEY` / `S3_SECRET_KEY` ใน `.env`
+- Windows (ไม่มี Docker): ดาวน์โหลด `weed.exe` จาก GitHub release ของ SeaweedFS (seaweedfs/seaweedfs) ตรวจ checksum แล้วทำ `s3.json` แบบเดียวกับ `seaweedfs-s3.example.json`
+  (เก็บนอก repo) แล้วรัน `weed.exe server -dir=<โฟลเดอร์เก็บข้อมูล> -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.port=8333 -s3.config=<path ของ s3.json>`
+  — ปิดด้วย Ctrl+C เมื่อเลิกใช้ ข้อมูลอยู่ในโฟลเดอร์ `-dir` ต้องมีที่ว่างพอให้ SeaweedFS จองพื้นที่ (ถ้าเพิ่มไฟล์ไม่ได้และ log ขึ้น "Not enough data nodes" แปลว่า
+  volume เต็ม)
+- ตัวอื่น: ชี้ `S3_ENDPOINT` ไปที่ storage ที่ใช้ได้กับ path-style (`http://host:port/<bucket>/<key>`) ได้เลย
+
+ลำดับ deploy เมื่อย้ายจากไฟล์ใน PostgreSQL (migration 20261119100000 และ 20261119110000 — หยุด API ก่อน โค้ดเก่ารันบน schema ใหม่ไม่ได้):
+1. `npx prisma migrate deploy` — migration แรกเพิ่ม `storage_key` (ยังเป็น null ได้) ทำให้ `data` เป็น null ได้ และเปลี่ยน `uploaded_by` (อีเมล) เป็น
+   `uploaded_by_user_id` (หา user จากอีเมลแบบไม่สนตัวพิมพ์ ถ้าไม่เจอเป็น null) ถ้ามีไฟล์ใน `files` อยู่ `migrate deploy` ครั้งนี้จะ**หยุดที่ migration ตัวถัดไป
+   (`20261119110000_files_drop_data`) ด้วย error** "N file(s) are not in object storage yet" — เป็นเรื่องปกติ ทำขั้น 2 ต่อ (DB ที่ไม่มีไฟล์เลยผ่านทั้งสองตัวในรอบเดียว)
+2. `npm run files:to-s3` — อ่าน `files.data` อัปโหลดเข้า bucket แล้วตั้ง `storage_key` (รันซ้ำได้ ข้ามแถวที่ย้ายแล้ว; ไฟล์ที่ย้ายไม่สำเร็จรายงานไว้และ exit 1) ก่อนรันขั้นนี้ไฟล์เก่าเปิดไม่ได้
+3. `npx prisma migrate resolve --rolled-back 20261119110000_files_drop_data` (ถ้าขั้น 1 หยุดไว้) แล้ว `npx prisma migrate deploy` อีกครั้ง — migration ตัวสุดท้ายเช็คว่าทุกแถวมี
+   `storage_key` (ไม่งั้น error เหมือนเดิม ไม่ลบอะไร) แล้วลบคอลัมน์ `data` และตั้ง `storage_key` เป็น NOT NULL
+4. start API ใหม่
+
+ตรวจความสอดคล้อง: `npm run files:cleanup` รายงาน object ที่ไม่มีแถวใน `files`, แถวที่ไม่มี object (แถวที่ยังมีไฟล์แนบ / frame ชี้อยู่จะไม่ถูกลบ แค่รายงาน) และไฟล์ที่ไม่มี attachment / frame ชี้เลย (`--delete-unattached` ร่วมกับ `--delete` ถึงจะลบกลุ่มนี้ เพราะ frontend อาจเก็บ id ไฟล์ที่ฐานนี้ไม่รู้จัก) (ไม่ลบอะไร) ใส่ `--delete` ถึงจะลบ,
+`--min-age=<นาที>` (ค่าเริ่มต้น 60) ข้าม object ที่เพิ่งอัปโหลด เพราะอัปโหลด object ก่อนแล้วค่อยเพิ่มแถว
+
+ลบไฟล์: ลบแถวก่อนแล้วลบ object (ลบ object ไม่สำเร็จ = log ไว้ ไม่ตอบ error; `files:cleanup` หาเจอภายหลัง) — การลบนักศึกษา
+(`DELETE /cohort-students/:id`) ลบ object ของไฟล์ที่เขาส่งตามไปด้วย อัปโหลดสำเร็จที่ storage แต่เพิ่มแถวไม่สำเร็จ = ลบ object ทิ้ง
 
 | Method | Path | |
 |---|---|---|
 | POST | `/files` | body = ตัวไฟล์, `Content-Type` = ชนิดไฟล์, `X-File-Name` = ชื่อไฟล์ (URI-encoded) → `{ id, name, mimeType, size }` |
 | GET | `/files/:id` | รูป (ยกเว้น SVG) และ PDF เปิดในเบราว์เซอร์ ที่เหลือบังคับดาวน์โหลด และทุกไฟล์ส่งพร้อม `Content-Security-Policy: sandbox` เพื่อไม่ให้ไฟล์ที่อัปโหลดรันสคริปต์ได้ |
-| DELETE | `/files/:id` | เฉพาะคนที่อัปโหลด (หรือ admin) — เรียกซ้ำได้ |
+| DELETE | `/files/:id` | เฉพาะคนที่อัปโหลด (ดูจาก user id) หรือ admin — เรียกซ้ำได้ |
 
 ## โครงสร้าง
 
@@ -205,16 +291,24 @@ src/
 | `users` | `User` | (`id`, `title`, `name`, `email`, `status` ของอาจารย์ / นักศึกษา) | ทุกคนที่เข้าระบบ — อีเมลไม่ซ้ำและเป็นตัวเล็ก, ชื่อห้ามว่าง (CHECK) |
 | `teachers` | `Teacher` | `/managed-teachers` | อาจารย์ — `user_id` (PK, FK ไป `users`); วิชาที่สอน (`courseIds`) คือ section role `teacher` ของคนนั้น |
 | `students` | `Student` | `/cohort-students` | นักศึกษา — `user_id` (PK, FK ไป `users`) + `student_id` (ที่ roster / งานที่ส่ง / ทีม ชี้มา), `program`, หลักสูตร |
-| `enrollments` | `Enrollment` | `/students`, `/courses/:courseId/students` | นักศึกษาในแต่ละรายวิชา (roster) — `student_id` เป็น FK ไป `students.student_id` (แก้รหัส/ลบบัญชีแล้วตามไปด้วย), เลขลำดับไม่ซ้ำในวิชา |
+| `enrollments` | `Enrollment` | `/students`, `/courses/:courseId/students` | นักศึกษาในแต่ละรายวิชา (roster) — `student_id` เป็น FK ไป `students.student_id` (แก้รหัส/ลบบัญชีแล้วตามไปด้วย), เรียงตามรหัสนักศึกษา |
 | `grading_categories` | `GradingCategory` | `/grading-categories` | หมวดคะแนน |
 | `assignments` | `Assignment` | `/assignments` | งาน |
-| `rubrics` | `Rubric` | `/rubrics` | เกณฑ์ให้คะแนน (criteria เก็บเป็น JSON) |
+| `rubrics` | `Rubric` | `/rubrics` | เกณฑ์ให้คะแนน — criteria อยู่ใน `rubric_versions` → `rubric_criteria` → `rubric_levels` / `criterion_clos` (ดู "ข้อมูลเป็นตาราง") |
+| `rubric_versions`, `rubric_criteria`, `rubric_levels`, `criterion_clos` | — (`Rubric.criteria`, `version`) | `/rubrics`, `/assignments/:id/rubrics` | เวอร์ชันของ rubric, เกณฑ์ (1 แถวต่อเกณฑ์ต่อเวอร์ชัน), ระดับ, CLO ที่เกณฑ์วัด |
+| `criterion_scores`, `ai_evidence_refs` | — (`criterionScores`, `aiCriterionScores`, `criterionComments`, `aiEvidence` ของ Submission) | `/submissions` | คะแนนรายเกณฑ์ของอาจารย์ / AI และจุดที่ AI ดู |
+| `score_changes` | — | `/submissions/:id/score-history` | ประวัติการแก้คะแนน (append-only) |
+| `audit_logs` | — | `/audit-logs` | บันทึกเหตุการณ์สำคัญ (append-only) |
+| `submission_attachments`, `assignment_attachments` | (`attachments`) | `/submissions`, `/assignments` | ไฟล์แนบ / ลิงก์ของงานที่ส่งและโจทย์ |
+| `submission_snapshots`, `snapshot_frames` | (`snapshot`) | `/submissions` | สำเนา (JSON ของไฟล์ Figma ใน bucket + รายการ frame) ของลิงก์งานออกแบบ ณ เวลาส่ง |
+| `calibration_teacher_levels` | (`teacherLevels` ของ CalibrationRun) | `/calibration-runs` | ระดับที่อาจารย์ให้ต่อ sample ต่อเกณฑ์ |
 | `submissions` | `Submission` | `/submissions` | งานที่นักศึกษาส่ง + คะแนน — `student_id` เป็น FK ไป `students.student_id` (แก้รหัสแล้วตามไป, ลบบัญชีแล้วงานหายด้วย) |
 | `student_groups` | `StudentGroup` | `/student-groups` | ทีมของงานกลุ่ม |
 | `student_group_members` | `StudentGroupMember` | (`memberStudentIds` ของทีม) | สมาชิกทีม 1 แถวต่อคน (API ส่ง `memberStudentIds` เรียงตามรหัส) — 1 คนอยู่ได้ทีมเดียวต่องาน (ชน = 409), FK ไปทีม (`group_id` + `assignment_id`) และไป `students.student_id`; PATCH `memberStudentIds` แทนที่สมาชิกทั้งชุด |
-| `files` | `StoredFile` | `/files` | ไฟล์ที่อัปโหลด |
+| `files` | `StoredFile` | `/files` | ไฟล์ที่อัปโหลด (ตัวไฟล์อยู่ใน S3-compatible storage) |
+| `grading_assignments` + `grading_assignment_items` | `GradingAssignment` | `/grading-assignments`, `/courses/:courseId/grading-assignments` | งานที่ TA ตรวจในวิชา — 1 แถวต่อ TA ต่อวิชา + รายการงาน (ลบวิชา / ผู้ใช้ / งานแล้วหายตาม; ลบ role TA แล้ว API ลบ record ของเขาในวิชานั้นด้วย) |
 | `section_roles` | `SectionRole` | `/section-roles`, `/managed-teachers/:id/courses/:courseId` | staff ของรายวิชา 1 แถวต่อคนต่อวิชา (`user_id` = `accountId`): `teacher` = อาจารย์ของวิชา (admin assign ผ่าน managed-teachers — API `/section-roles` ไม่แสดงและไม่ให้แก้), `co-teacher` ต้องเป็นอาจารย์, `ta` ต้องเป็นนักศึกษา (API ตรวจ) |
-| `clos` | `Clo` | `/clos` | ผลลัพธ์การเรียนรู้ของรายวิชา (CLO) |
+| `clos` | `Clo` | `/clos` | ผลลัพธ์การเรียนรู้ของรายวิชา (CLO) — `pass_threshold` ใช้หา % ผ่าน CLO |
 | `rubric_library_entries` | `RubricLibraryEntry` | `/rubric-library` | คลัง rubric ต่อวิชา — ลบวิชา (course template) แล้วหายตาม, งานต้นทางเป็นแค่ที่มา |
 | `calibration_runs` | `CalibrationRun` | `/calibration-runs` | ผล Calibration ของ AI ต่องาน — ลบงานแล้วหายตาม |
 | `admins` | `Admin` | — | admin — `user_id` (PK, FK ไป `users`); `demo = true` = admin เฉพาะตอนเปิด demo sign-in |
@@ -222,14 +316,14 @@ src/
 
 **กติกาที่ฐานข้อมูลบังคับเอง** (ชนแล้วตอบ 409 / 400 พร้อมข้อความอ่านเข้าใจ):
 - ไม่ซ้ำ: หลักสูตรต่อ (สาขา, ปีที่เริ่มใช้) · รหัสวิชาในหลักสูตรเดียวกัน (ไม่สนตัวพิมพ์ — index บน `lower(code)` ที่สร้างใน SQL ของ migration)
-  · section ที่ยังไม่ archive ต่อ (วิชา, ปีการศึกษา, ภาค, เลข section) — unarchive แล้วชนก็ 409 · เลขลำดับในรายชื่อวิชา
+  · section ที่ยังไม่ archive ต่อ (วิชา, ปีการศึกษา, ภาค, เลข section) — unarchive แล้วชนก็ 409
 - CHECK: น้ำหนักหมวดคะแนน > 0 และ ≤ 100 · คะแนนเต็มงาน > 0 · ขนาดทีม 2–20 · หลักสูตรสิ้นสุดไม่ก่อนเริ่ม · คะแนนไม่ติดลบ
   · อีเมลของ students / teachers / admins เป็นตัวเล็ก (API แปลงให้ก่อนบันทึก)
 - `students.program` เป็น enum `program` (CE / CECS / CEI — API รับตัวเล็ก/มีช่องว่างได้แล้วแปลงให้)
 - เวลาทุกคอลัมน์เป็น `timestamptz` ยกเว้น `assignments.due_date` (วันที่อย่างเดียว)
 - `rubricIds` ของงานไม่ได้เก็บ — คำนวณจาก rubric ของงานนั้นเรียงตามเวลาที่สร้าง (PATCH ส่งมาได้แต่ไม่มีผล)
 
-`courses.term` เก็บเป็น `'1'` / `'2'` / `'3'` / `'summer'` ·
+`courses.term` เก็บเป็น `'1'` / `'2'` / `'3'` (ไม่มีภาคฤดูร้อน — API รับ `1 | 2 | 3`, `"summer"` = 400) ·
 นักศึกษารุ่นเก่าในข้อมูลตัวอย่าง [21] (รหัส 6499xxxx / 6599xxxx — รุ่น 64–65 ที่จบไปแล้ว รุ่น 66–69 ยังเรียนอยู่) ถูก seed เป็นบัญชี inactive เพราะงานที่ส่งต้องมีเจ้าของ —
 ฐานข้อมูลที่ seed ไว้ก่อนหน้านี้ให้รัน `npm run db:seed` ก่อน `migrate deploy` (ไม่งั้น migration `20261106100000_submissions_student_fk` จะหยุด)
 

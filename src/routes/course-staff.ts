@@ -7,6 +7,7 @@ import { prisma } from "../lib/prisma.js";
 import { HttpError, parse } from "../lib/http.js";
 import { courseFilter, requireMember, requireStaff, visibleCourses } from "../lib/access.js";
 import { principalOf } from "../lib/auth.js";
+import { writeAudit } from "../lib/audit.js";
 
 export const courseStaffRouter = Router();
 
@@ -81,8 +82,15 @@ courseStaffRouter.post("/courses/:courseId/roles", async (req, res) => {
   const { id, accountId, role } = parse(sectionRoleCreate, req.body);
   if (role === "teacher") throw new HttpError(400, ASSIGNED_BY_ADMIN);
   const account = await resolveAccount(accountId, role);
-  const row = await prisma.sectionRole.create({
-    data: { ...(id && { id }), courseId: req.params.courseId, role: ROLE_TO_DB[role], ...account },
+  const row = await prisma.$transaction(async (tx) => {
+    const created = await tx.sectionRole.create({
+      data: { ...(id && { id }), courseId: req.params.courseId, role: ROLE_TO_DB[role], ...account },
+    });
+    await writeAudit(tx, req, {
+      action: "section_role.add", entityType: "section_role", entityId: created.id, courseId: created.courseId,
+      after: { userId: created.userId, role: created.role },
+    });
+    return created;
   });
   res.status(201).json(toSectionRole(row));
 });
@@ -91,7 +99,27 @@ courseStaffRouter.delete("/section-roles/:id", async (req, res) => {
   const current = await findRole(req.params.id);
   if (current.role === "teacher") throw new HttpError(400, ASSIGNED_BY_ADMIN);
   await requireStaff(req, current.courseId, "canManageRoster");
-  await prisma.sectionRole.delete({ where: { id: req.params.id } });
+  // a TA's grading assignments in the course go with the role
+  await prisma.$transaction(async (tx) => {
+    if (current.role === "ta") {
+      const gone = await tx.gradingAssignment.findMany({
+        where: { courseId: current.courseId, taUserId: current.userId },
+        include: { assignments: { select: { assignmentId: true } } },
+      });
+      await tx.gradingAssignment.deleteMany({ where: { courseId: current.courseId, taUserId: current.userId } });
+      for (const g of gone) {
+        await writeAudit(tx, req, {
+          action: "grading_assignment.delete", entityType: "grading_assignment", entityId: g.id, courseId: g.courseId,
+          before: { taUserId: g.taUserId, assignmentIds: g.assignments.map((i) => i.assignmentId).sort(), because: "TA role removed" },
+        });
+      }
+    }
+    await tx.sectionRole.delete({ where: { id: req.params.id } });
+    await writeAudit(tx, req, {
+      action: "section_role.remove", entityType: "section_role", entityId: current.id, courseId: current.courseId,
+      before: { userId: current.userId, role: current.role },
+    });
+  });
   res.status(204).end();
 });
 
@@ -100,12 +128,14 @@ courseStaffRouter.delete("/section-roles/:id", async (req, res) => {
 const cloFields = z.object({
   code: z.string().trim().min(1),
   text: z.string().trim().min(1),
+  /** A student passes this CLO when their marks on the criteria linked to it reach this share (0..1) of the points; default 0.6. */
+  passThreshold: z.number().min(0).max(1).optional(),
 });
 export const cloCreate = cloFields.extend({ id: z.string().min(1).optional(), courseId: z.string().optional() });
 export const cloUpdate = cloFields.partial();
 
 function toClo(c: Clo) {
-  return { id: c.id, courseId: c.courseId, code: c.code, text: c.text, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt) };
+  return { id: c.id, courseId: c.courseId, code: c.code, text: c.text, passThreshold: c.passThreshold, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt) };
 }
 
 async function courseOfClo(id: string) {

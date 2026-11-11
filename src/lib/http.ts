@@ -28,10 +28,10 @@ const UNIQUE_MESSAGES: Record<string, string> = {
   courses_active_section_key:
     "An active section with this subject, academic year, term and section number already exists",
   enrollments_course_id_student_id_key: "This student is already on this course's roster",
-  enrollments_course_id_sequence_number_key: "That number is already taken on this course's roster",
   students_student_id_key: "A student with this student ID already exists",
   users_email_key: "An account with this email already exists",
   section_roles_course_id_user_id_key: "This person already has a role in this course",
+  grading_assignments_course_id_ta_user_id_key: "This TA already has grading assignments in this course — change them instead",
   submissions_assignment_id_student_id_key: "This student has already handed in this assignment",
   student_group_members_assignment_id_student_id_key: "This student is already in another team for this assignment",
 };
@@ -40,6 +40,7 @@ const UNIQUE_MESSAGES: Record<string, string> = {
 const CHECK_MESSAGES: Record<string, string> = {
   grading_categories_weight_check: "A category's weight must be more than 0 and at most 100",
   assignments_max_points_check: "Max points must be more than 0",
+  assignments_late_policy_check: "A late policy needs a due date and a closing time",
   assignments_max_group_size_check: "A team size must be between 2 and 20",
   curriculum_versions_effective_range_check: "A curriculum version can't end before it starts",
   submissions_scores_check: "A score can't be negative",

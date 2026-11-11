@@ -10,16 +10,16 @@ import { categoryCreate, categoryUpdate } from "./routes/grading-categories.js";
 import {
   assignmentCreate,
   assignmentUpdate,
-  rubricCreate,
-  rubricUpdate,
   submissionCreate,
   submissionUpdate,
 } from "./routes/assignments.js";
+import { rubricCreate, rubricUpdate } from "./routes/rubrics.js";
 import { groupCreate, groupUpdate } from "./routes/student-groups.js";
 import { MAX_FILE_BYTES } from "./routes/files.js";
 import { cloCreate, cloUpdate, sectionRoleCreate } from "./routes/course-staff.js";
 import { calibrationRunPut, libraryEntryCreate, libraryEntryUpdate } from "./routes/rubric-tools.js";
 import { demoLoginBody, googleLoginBody } from "./routes/auth.js";
+import { gradingAssignmentCreate, gradingAssignmentUpdate } from "./routes/grading-assignments.js";
 
 const json = (schema: z.ZodType) => z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
 
@@ -53,7 +53,7 @@ const responses = {
     code: opt(z.string()).describe("รหัสวิชาของ course template (ไม่ได้เก็บที่ section; ไม่ผูก template = ไม่มี) — ส่งมาตอนสร้าง/แก้ได้แต่ไม่ใช้"),
     courseTemplateId: opt(z.string()),
     academicYear: opt(z.number().int()),
-    term: opt(z.union([z.literal(1), z.literal(2), z.literal(3), z.literal("summer")])),
+    term: opt(z.union([z.literal(1), z.literal(2), z.literal(3)])),
     sectionNumber: opt(z.string()),
     schedule: opt(z.string()),
     room: opt(z.string()),
@@ -82,13 +82,22 @@ const responses = {
     studentId: z.string(),
     name: z.string(),
     email: z.string(),
-    sequenceNumber: opt(z.number().int()),
-    enrollmentStatus: opt(z.enum(["enrolled", "withdrawn", "added-midterm"])),
+    enrollmentStatus: opt(z.enum(["enrolled", "withdrawn"])).describe("ไม่มี = enrolled"),
   }),
   GradingCategory: z.object({ id: z.string(), courseId: z.string(), name: z.string(), weight: z.number(), ...timestamps }),
   Assignment: assignmentUpdate.extend({ id: z.string(), courseId: z.string(), ...timestamps }),
-  Rubric: rubricUpdate.required().extend({ id: z.string(), assignmentId: z.string(), ...timestamps }),
-  Submission: submissionCreate.omit({ id: true }).extend({ id: z.string(), assignmentId: z.string(), updatedAt: z.iso.datetime() }),
+  Rubric: rubricUpdate.required().extend({
+    id: z.string(),
+    assignmentId: z.string(),
+    version: opt(z.number().int()).describe("เวอร์ชันของ criteria ที่ใช้อยู่ (แก้ criteria หลังมีงานตรวจแล้ว = สร้างเวอร์ชันใหม่)"),
+    ...timestamps,
+  }),
+  Submission: submissionCreate.omit({ id: true }).extend({
+    id: z.string(),
+    assignmentId: z.string(),
+    updatedAt: z.iso.datetime(),
+    late: z.literal(true).optional().describe("ส่งหลัง dueAt (กำหนดส่งถึงนาที; ข้อมูลเดิมที่เป็นวันที่ = 23:59:59 เวลาไทยของวันนั้น) — server คำนวณ ไม่ได้เก็บ; งานสอบ / ไม่มีกำหนดส่ง ไม่นับ"),
+  }),
   StudentGroup: z.object({
     id: z.string(),
     assignmentId: z.string(),
@@ -120,7 +129,44 @@ const responses = {
     courseId: z.string(),
     role: z.enum(["teacher", "ta", "co-teacher"]),
   }),
-  CLO: z.object({ id: z.string(), courseId: z.string(), code: z.string(), text: z.string(), ...timestamps }),
+  GradingAssignment: z.object({
+    id: z.string(),
+    courseId: z.string(),
+    taAccountId: z.string().describe("user id ของ TA"),
+    scope: z.object({ type: z.literal("assignments"), assignmentIds: z.array(z.string()) }),
+  }).describe("งานที่ TA คนนี้ตรวจในวิชานั้น — วิชาที่ TA ไม่มี record = ตรวจได้ทุกงาน"),
+  CLO: z.object({
+    id: z.string(),
+    courseId: z.string(),
+    code: z.string(),
+    text: z.string(),
+    passThreshold: z.number().describe("นักศึกษาผ่าน CLO เมื่อคะแนนของเกณฑ์ที่ผูกกับ CLO นี้ถึงสัดส่วนนี้ (0..1, ค่าเริ่มต้น 0.6)"),
+    ...timestamps,
+  }),
+  ScoreChange: z.object({
+    id: z.string(),
+    criterionId: z.string().nullable().describe("id ของเกณฑ์ (criterion key); null = คะแนนรวมของงานที่ส่ง"),
+    criterionName: z.string().nullable(),
+    source: z.enum(["ai", "instructor", "csv_import", "late_penalty", "resubmission_reset", "rubric_restart"]),
+    changedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
+    oldScore: z.number().nullable(),
+    newScore: z.number().nullable(),
+    oldLevel: z.number().int().nullable(),
+    newLevel: z.number().int().nullable(),
+    reason: z.string().nullable(),
+    changedAt: z.iso.datetime(),
+  }),
+  AuditLog: z.object({
+    id: z.string(),
+    action: z.string().describe("<entity>.<verb> เช่น assignment.announce, section_role.add, rubric.new_version"),
+    entityType: z.string(),
+    entityId: z.string().nullable(),
+    courseId: z.string().nullable(),
+    actor: z.object({ id: z.string(), name: z.string(), email: z.string() }).nullable(),
+    before: z.unknown().nullable(),
+    after: z.unknown().nullable(),
+    createdAt: z.iso.datetime(),
+  }),
   RubricLibraryEntry: libraryEntryCreate.omit({ id: true }).extend({ id: z.string(), createdAt: z.iso.datetime() }),
   CalibrationRun: calibrationRunPut.omit({ id: true }).extend({ id: z.string() }),
   RejectedEnrollment: z.union([
@@ -212,6 +258,8 @@ const examples = {
   submissionUpdate: { status: "graded", instructorScore: 88, instructorComment: "ดีมาก" },
   groupCreate: { name: "ทีม A", memberStudentIds: ["69070101", "69070102"] },
   groupUpdate: { memberStudentIds: ["69070101"] },
+  gradingAssignmentCreate: { taAccountId: "69070207", scope: { type: "assignments", assignmentIds: ["a-mock-1"] } },
+  gradingAssignmentUpdate: { scope: { type: "assignments", assignmentIds: ["a-mock-1", "a-mock-2"] } },
   roleCreateTa: { accountId: "cs-mock-14", role: "ta" },
   cloCreate: { code: "CLO5", text: "นักศึกษาสามารถทดสอบโปรแกรมด้วย unit test ได้" },
   cloUpdate: { text: "นักศึกษาสามารถเขียน unit test ครอบคลุมกรณีขอบได้" },
@@ -302,10 +350,12 @@ export const openapiSpec = {
     { name: "Assignments", description: "งาน + rubric (หน้าสร้างงานของอาจารย์)" },
     { name: "Submissions", description: "งานที่นักศึกษาส่ง + คะแนน" },
     { name: "Teams", description: "ทีมสำหรับงานกลุ่ม" },
+    { name: "Audit log", description: "บันทึกเหตุการณ์สำคัญ (อ่านอย่างเดียว)" },
     { name: "Collaborators", description: "ผู้ร่วมสอนในรายวิชา: TA (นักศึกษา) / co-teacher (อาจารย์)" },
+    { name: "Grading assignments", description: "งานที่ TA ตรวจในแต่ละวิชา (TA ที่มี record ตรวจ / แก้คะแนนได้เฉพาะงานที่ได้รับมอบ)" },
     { name: "CLOs", description: "ผลลัพธ์การเรียนรู้ของรายวิชา" },
     { name: "Rubric tools", description: "คลัง rubric สำหรับใช้ซ้ำ และผล Calibration ของ AI" },
-    { name: "Files", description: "ไฟล์แนบ (เก็บใน PostgreSQL)" },
+    { name: "Files", description: "ไฟล์แนบ (เก็บใน object storage แบบ S3-compatible เช่น SeaweedFS)" },
     { name: "Auth", description: "เข้าสู่ระบบ (Google สำหรับ @kmitl.ac.th และ demo sign-in)" },
     { name: "System" },
   ],
@@ -415,7 +465,7 @@ export const openapiSpec = {
     "/courses/{courseId}/students": {
       get: op("Rosters", { summary: "รายชื่อนักศึกษาในรายวิชา", params: [courseId], res: ok(list("Enrollment")) }),
       post: op("Rosters", {
-        summary: "เพิ่มนักศึกษาเข้ารายวิชา (array) — ต้องมีบัญชีนักศึกษาอยู่แล้ว (ชื่อ/อีเมลมาจากบัญชี; ส่ง name / firstName / lastName / email มาได้แต่ไม่ใช้), ลำดับต่อจากเลขสูงสุด, คนที่เพิ่มทีหลัง = added-midterm. คนที่ไม่มีบัญชี (not_in_system) หรือต่างสาขา (wrong_program, 1 section = 1 สาขา) จะไม่ถูกเพิ่มและอยู่ใน rejected",
+        summary: "เพิ่มนักศึกษาเข้ารายวิชา (array) — ต้องมีบัญชีนักศึกษาอยู่แล้ว (ชื่อ/อีเมลมาจากบัญชี; ส่ง name / firstName / lastName / email / sequenceNumber มาได้แต่ไม่ใช้), สถานะ enrolled (หรือ withdrawn ถ้าส่งมา; \"added-midterm\" = 400), ตอบเรียงตามรหัสนักศึกษา. คนที่ไม่มีบัญชี (not_in_system) หรือต่างสาขา (wrong_program, 1 section = 1 สาขา) จะไม่ถูกเพิ่มและอยู่ใน rejected",
         params: [courseId], body: body({ type: "array", items: json(enrollmentCreate) }, examples.enrollmentCreate),
         res: ok({
           type: "object",
@@ -428,7 +478,7 @@ export const openapiSpec = {
       }),
     },
     "/students/{id}": {
-      patch: op("Rosters", { summary: "แก้ไขเลขลำดับ / ถอนรายวิชา (sequenceNumber, enrollmentStatus — field อื่นรับไว้แต่ไม่ใช้; เลขซ้ำ = 409)", params: [id], body: body(json(enrollmentUpdate), examples.enrollmentUpdate), res: ok(ref("Enrollment")), errors: { ...V400, ...N404 } }),
+      patch: op("Rosters", { summary: "ถอน / คืนรายวิชา (enrollmentStatus: enrolled | withdrawn — field อื่นรับไว้แต่ไม่ใช้)", params: [id], body: body(json(enrollmentUpdate), examples.enrollmentUpdate), res: ok(ref("Enrollment")), errors: { ...V400, ...N404 } }),
       delete: op("Rosters", { summary: "ลบออกจากรายวิชา", params: [id], res: noContent, errors: N404 }),
     },
 
@@ -475,6 +525,22 @@ export const openapiSpec = {
       get: op("Submissions", { summary: "งานที่ส่งของงานนี้", params: [id], res: ok(list("Submission")) }),
       post: op("Submissions", { summary: "ส่งงาน (1 ครั้งต่อคนต่องาน — ส่งใหม่ใช้ PATCH)", params: [id], body: body(json(submissionCreate), examples.submissionCreate), res: ok(ref("Submission"), "201"), errors: { ...V400, "409": "นักศึกษาคนนี้ส่งงานนี้แล้ว" } }),
     },
+    "/submissions/{id}/score-history": {
+      get: op("Submissions", {
+        summary: "ประวัติการแก้คะแนนของงานที่ส่ง (เก่า -> ใหม่): ใครแก้ เกณฑ์ไหน จากอะไรเป็นอะไร เมื่อไหร่ (staff ของวิชาเท่านั้น)",
+        params: [id], res: ok(list("ScoreChange")), errors: N404,
+      }),
+    },
+    "/audit-logs": {
+      get: op("Audit log", {
+        summary: "audit log (admin ทั้งหมด; ผู้สอน / co-teacher เฉพาะวิชาของตัวเอง; TA และนักศึกษา 403) ใหม่ -> เก่า",
+        query: ["courseId", "entityType", "entityId", "action", "actorUserId"].map((name) => ({ name, in: "query", required: false, schema: { type: "string" } })).concat([
+          { name: "before", in: "query", required: false, schema: { type: "string", format: "date-time" } },
+          { name: "limit", in: "query", required: false, schema: { type: "integer", maximum: 500, default: 100 } },
+        ] as never[]),
+        res: ok(list("AuditLog")),
+      }),
+    },
     "/submissions/{id}": {
       patch: op("Submissions", { summary: "ส่งใหม่ / ให้คะแนน", params: [id], body: body(json(submissionUpdate), examples.submissionUpdate), res: ok(ref("Submission")), errors: { ...V400, ...N404 } }),
     },
@@ -489,6 +555,32 @@ export const openapiSpec = {
     "/student-groups/{id}": {
       patch: op("Teams", { summary: "แก้ชื่อ / สมาชิก", params: [id], body: body(json(groupUpdate), examples.groupUpdate), res: ok(ref("StudentGroup")), errors: { ...V400, ...N404 } }),
       delete: op("Teams", { summary: "ยุบทีม", params: [id], res: noContent, errors: N404 }),
+    },
+
+    "/grading-assignments": {
+      get: op("Grading assignments", { summary: "ที่เห็นได้: admin ทุกวิชา / ผู้สอน co-teacher ของวิชา (canEditSettings) ทั้งวิชา / TA เฉพาะของตัวเอง", res: ok(list("GradingAssignment")) }),
+      delete: op("Grading assignments", {
+        summary: "เอางานของ TA คืนในทุกวิชาที่ผู้เรียกมี canEditSettings",
+        query: [{ name: "taAccountId", in: "query", required: true, schema: { type: "string" } }],
+        res: noContent, errors: V400,
+      }),
+    },
+    "/courses/{courseId}/grading-assignments": {
+      get: op("Grading assignments", { summary: "ของวิชานี้ (TA เห็นเฉพาะของตัวเอง)", params: [courseId], res: ok(list("GradingAssignment")) }),
+      post: op("Grading assignments", {
+        summary: "มอบงานให้ TA ตรวจ — 1 record ต่อ TA ต่อวิชา (409 ถ้ามีแล้ว); ต้องมี canEditSettings",
+        params: [courseId], body: body(json(gradingAssignmentCreate), examples.gradingAssignmentCreate), res: ok(ref("GradingAssignment"), "201"),
+        errors: { "400": "Validation error / ไม่ใช่ TA ของวิชานี้ / มีงานที่ไม่ใช่ของวิชานี้", "409": "TA คนนี้มี record ในวิชานี้แล้ว" },
+      }),
+      delete: op("Grading assignments", {
+        summary: "เอางานของ TA คืนในวิชานี้ (TA ยังเป็น TA อยู่)",
+        params: [courseId], query: [{ name: "taAccountId", in: "query", required: true, schema: { type: "string" } }],
+        res: noContent, errors: V400,
+      }),
+    },
+    "/grading-assignments/{id}": {
+      patch: op("Grading assignments", { summary: "แก้ TA / รายการงาน (scope แทนที่ทั้งชุด)", params: [id], body: body(json(gradingAssignmentUpdate), examples.gradingAssignmentUpdate), res: ok(ref("GradingAssignment")), errors: { ...V400, ...N404 } }),
+      delete: op("Grading assignments", { summary: "ลบ record", params: [id], res: noContent, errors: N404 }),
     },
 
     "/section-roles": {
@@ -552,7 +644,7 @@ export const openapiSpec = {
         params: [{ name: "X-File-Name", in: "header", required: false, schema: { type: "string" }, description: "ชื่อไฟล์ (encodeURIComponent)" }],
         body: { required: true, content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } },
         res: ok(ref("StoredFile"), "201"),
-        errors: { "400": "ไม่มีไฟล์", "413": "ไฟล์ใหญ่เกิน" },
+        errors: { "400": "ไม่มีไฟล์", "413": "ไฟล์ใหญ่เกิน", "503": "ยังไม่ได้ตั้งค่า / เชื่อมต่อที่เก็บไฟล์ (S3-compatible) ไม่ได้" },
       }),
     },
     "/files/{id}": {
@@ -560,9 +652,9 @@ export const openapiSpec = {
         summary: "ดาวน์โหลด / เปิดไฟล์ (รูปและ PDF เปิดในเบราว์เซอร์ ที่เหลือดาวน์โหลด)",
         params: [id],
         res: { "200": { description: "ตัวไฟล์", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } } },
-        errors: N404,
+        errors: { ...N404, "404": "ไม่พบไฟล์ (หรือไม่มี object ในที่เก็บไฟล์)" },
       }),
-      delete: op("Files", { summary: "ลบไฟล์ (เรียกซ้ำได้)", params: [id], res: noContent }),
+      delete: op("Files", { summary: "ลบไฟล์ (เรียกซ้ำได้) — ลบแถวก่อน แล้วลบ object ในที่เก็บไฟล์", params: [id], res: noContent }),
     },
   },
 };
