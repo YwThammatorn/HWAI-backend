@@ -14,6 +14,8 @@ import {
 } from "../lib/access.js";
 import { principalOf, type Principal } from "../lib/auth.js";
 import { writeAudit } from "../lib/audit.js";
+import { deleteUnreferencedFiles, filesHeldByAssignments } from "../lib/file-gc.js";
+import { deleteObjectsQuietly } from "../lib/storage.js";
 import { aiEvidenceSchema, applyCriterionData, criterionNotes, criterionPoints, logTotalChange, resetScores, withScores, type CriterionData } from "../lib/scores.js";
 import {
   attachmentList,
@@ -210,17 +212,22 @@ assignmentsRouter.patch("/assignments/:id", async (req, res) => {
 assignmentsRouter.delete("/assignments/:id", async (req, res) => {
   const courseId = await courseOfAssignment(req.params.id);
   await requireStaff(req, courseId, "canEditSettings");
-  await prisma.$transaction(async (tx) => {
+  // The files its attachments, its submissions' attachments and snapshots held go with it (unless something else still holds them).
+  const storageKeys = await prisma.$transaction(async (tx) => {
     const gone = await tx.assignment.findUniqueOrThrow({
       where: { id: req.params.id },
       select: { name: true, maxPoints: true, dueAt: true, isExam: true, gradingFinalized: true, _count: { select: { submissions: true, rubrics: true } } },
     });
+    const held = await filesHeldByAssignments(tx, { id: req.params.id });
     await tx.assignment.delete({ where: { id: req.params.id } });
+    const keys = await deleteUnreferencedFiles(tx, held);
     await writeAudit(tx, req, {
       action: "assignment.delete", entityType: "assignment", entityId: req.params.id, courseId,
-      before: { name: gone.name, maxPoints: gone.maxPoints, dueAt: gone.dueAt?.toISOString() ?? null, isExam: gone.isExam, gradingFinalized: gone.gradingFinalized, submissions: gone._count.submissions, rubrics: gone._count.rubrics },
+      before: { name: gone.name, maxPoints: gone.maxPoints, dueAt: gone.dueAt?.toISOString() ?? null, isExam: gone.isExam, gradingFinalized: gone.gradingFinalized, submissions: gone._count.submissions, rubrics: gone._count.rubrics, filesDeleted: keys.length },
     });
+    return keys;
   });
+  await deleteObjectsQuietly(storageKeys);
   res.status(204).end();
 });
 
@@ -336,23 +343,80 @@ function forStudent(me: string, teams: Team[], s: SubmissionWithAssignment) {
   };
 }
 
+/**
+ * Someone else's graded work in a course whose results are announced, as a student sees it: the score and nothing that says whose
+ * it is or what it holds. Only the columns this needs are read — no attachments, snapshot or per-criterion marks (see the second
+ * query of listSubmissions). The result is the same as forStudent gives for such a row.
+ */
+const otherStudentsSelect = {
+  id: true,
+  assignmentId: true,
+  submittedAt: true,
+  status: true,
+  aiScore: true,
+  instructorScore: true,
+  rubricVersionId: true,
+  updatedAt: true,
+  assignment: { select: { dueAt: true, isExam: true } },
+} as const;
+type OtherStudentsRow = Prisma.SubmissionGetPayload<{ select: typeof otherStudentsSelect }>;
+
+function maskedOthers(r: OtherStudentsRow) {
+  return {
+    ...toSubmission({
+      ...r,
+      studentId: "", groupId: null, instructorComment: "", createdAt: r.updatedAt,
+      student: { user: { name: "", email: "" } },
+      attachments: [], snapshot: null, criterionScores: [],
+    }),
+    studentId: "", studentName: "", email: "", // nothing that says whose it is
+  };
+}
+
+const byTime = <T extends { submittedAt: string; id: string }>(x: T, y: T) =>
+  x.submittedAt < y.submittedAt ? -1 : x.submittedAt > y.submittedAt ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0;
+
+/**
+ * Admin: everything. Otherwise per course the caller is in: staff get everything; a student gets (1) their own and their teammates'
+ * work in full (forStudent hides scores until announced), and (2) other people's work only when it is graded and the results are
+ * announced, read as scores alone. Oldest first.
+ */
 async function listSubmissions(p: Principal, where: { assignmentId?: string }) {
   const v = await visibleCourses(p);
-  const courseId = courseFilter(v);
-  const rows = await prisma.submission.findMany({
-    where: { ...(where.assignmentId && { assignmentId: where.assignmentId }), ...(courseId && { assignment: { courseId } }) },
-    include: submissionInclude,
-    orderBy: { submittedAt: "asc" },
-  });
-  if (v === "all") return rows.map(toSubmission);
+  const base = where.assignmentId ? { assignmentId: where.assignmentId } : {};
+  const order = [{ submittedAt: "asc" as const }, { id: "asc" as const }];
+  if (v === "all") {
+    const rows = await prisma.submission.findMany({ where: base, include: submissionInclude, orderBy: order });
+    return rows.map(toSubmission);
+  }
+  const out: { submittedAt: string; id: string }[] = [];
+  const staffCourses = [...v.staff.keys()];
+  if (staffCourses.length > 0) {
+    const rows = await prisma.submission.findMany({ where: { ...base, assignment: { courseId: { in: staffCourses } } }, include: submissionInclude, orderBy: order });
+    out.push(...rows.map(toSubmission));
+  }
+  const studentCourses = [...v.student];
   const me = p.student?.studentId ?? "";
-  const teams = me ? await teamsOf(me) : [];
-  return rows
-    .map((r) => {
-      if (v.staff.has(r.assignment.courseId)) return toSubmission(r);
-      return forStudent(me, teams, r);
-    })
-    .filter((s) => s !== null);
+  if (studentCourses.length > 0 && me) {
+    // theirs: their own submissions and the teammates' (the same rule as isTeammates). groupId is null for most rows, and a bare
+    // `group_id = x` is NULL (not false) there — which would make NOT(...) drop those rows — hence the IS NOT NULL beside it.
+    const teams = await teamsOf(me);
+    const theirs = {
+      OR: [
+        { studentId: me },
+        ...teams.map((g) => ({ assignmentId: g.assignmentId, OR: [{ AND: [{ groupId: { not: null } }, { groupId: g.id }] }, { studentId: { in: g.memberStudentIds } }] })),
+      ],
+    };
+    const mine = await prisma.submission.findMany({ where: { ...base, assignment: { courseId: { in: studentCourses } }, ...theirs }, include: submissionInclude, orderBy: order });
+    out.push(...mine.map((r) => forStudent(me, teams, r)).filter((s) => s !== null));
+    const others = await prisma.submission.findMany({
+      where: { ...base, assignment: { courseId: { in: studentCourses }, gradingFinalized: true }, status: "graded", NOT: theirs },
+      select: otherStudentsSelect,
+      orderBy: order,
+    });
+    out.push(...others.map(maskedOthers));
+  }
+  return out.sort(byTime);
 }
 
 assignmentsRouter.get("/submissions", async (req, res) => {

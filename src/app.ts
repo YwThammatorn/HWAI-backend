@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import compression from "compression";
 import swaggerUi from "swagger-ui-express";
 import { openapiSpec } from "./openapi.js";
 import { errorHandler } from "./lib/http.js";
@@ -27,6 +28,9 @@ export function createApp() {
   app.set("trust proxy", process.env.TRUST_PROXY === "true"); // real client IPs in the demo sign-in log
   // credentials: the session cookie comes along on the frontend's cross-origin fetches.
   app.use(cors({ origin: origins, credentials: true }));
+  // gzip for every response under /api (JSON lists are big and repetitive); a client that does not send Accept-Encoding gets plain JSON.
+  // Uploaded files go out as they are: images and PDFs are not a compressible type, so the default filter leaves them alone.
+  app.use("/api", compression());
   app.use("/api", originGuard(origins), loadPrincipal);
 
   // Open without signing in: health and the sign-in endpoints.
