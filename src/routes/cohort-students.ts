@@ -8,6 +8,7 @@ import { removeKind, splitUserFields, userFor } from "../lib/accounts.js";
 import { toCohortStudent } from "../lib/serialize.js";
 import { writeAudit } from "../lib/audit.js";
 import { deleteObjectsQuietly } from "../lib/storage.js";
+import { deleteUnreferencedFiles } from "../lib/file-gc.js";
 
 // A CohortStudent is a user (title, name, email, status) who is a student (studentId, program, curriculum);
 // its id is the user id.
@@ -125,14 +126,8 @@ cohortStudentsRouter.delete("/cohort-students/:id", async (req, res) => {
       action: "student.delete", entityType: "student", entityId: req.params.id,
       before: { studentId: student.studentId, email: student.user.email, name: student.user.name, program: student.program, submissions: student._count.submissions, courses: student._count.enrollments },
     });
-    if (candidates.length === 0) return [];
     // A team hands in the same files: a file a teammate's submission (or anything else) still points at stays.
-    const gone = await tx.storedFile.findMany({
-      where: { id: { in: candidates }, submissionAttachments: { none: {} }, assignmentAttachments: { none: {} }, snapshotDocuments: { none: {} } },
-      select: { id: true, storageKey: true },
-    });
-    await tx.storedFile.deleteMany({ where: { id: { in: gone.map((f) => f.id) } } });
-    return gone.map((f) => f.storageKey);
+    return deleteUnreferencedFiles(tx, candidates);
   });
   await deleteObjectsQuietly(storageKeys);
   res.status(204).end();

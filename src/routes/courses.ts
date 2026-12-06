@@ -5,6 +5,8 @@ import { HttpError, parse } from "../lib/http.js";
 import { requireAdmin, requireStaff } from "../lib/access.js";
 import { principalOf } from "../lib/auth.js";
 import { writeAudit } from "../lib/audit.js";
+import { deleteUnreferencedFiles, filesHeldByAssignments } from "../lib/file-gc.js";
+import { deleteObjectsQuietly } from "../lib/storage.js";
 import { courseInclude, teacherInclude, termFromApi, toCourse, toManagedTeacher } from "../lib/serialize.js";
 
 export const coursesRouter = Router();
@@ -73,17 +75,22 @@ coursesRouter.patch("/courses/:id", async (req, res) => {
 // Teacher assignments (teacher_courses) cascade-delete via the FK.
 coursesRouter.delete("/courses/:id", async (req, res) => {
   requireAdmin(req);
-  await prisma.$transaction(async (tx) => {
+  // The files held by the course's assignments and their submissions go with it (unless something else still holds them).
+  const storageKeys = await prisma.$transaction(async (tx) => {
     const gone = await tx.course.findUniqueOrThrow({
       where: { id: req.params.id },
       select: { name: true, _count: { select: { assignments: true, enrollments: true } } },
     });
+    const held = await filesHeldByAssignments(tx, { courseId: req.params.id });
     await tx.course.delete({ where: { id: req.params.id } });
+    const keys = await deleteUnreferencedFiles(tx, held);
     await writeAudit(tx, req, {
       action: "course.delete", entityType: "course", entityId: req.params.id, courseId: req.params.id,
-      before: { name: gone.name, assignments: gone._count.assignments, students: gone._count.enrollments },
+      before: { name: gone.name, assignments: gone._count.assignments, students: gone._count.enrollments, filesDeleted: keys.length },
     });
+    return keys;
   });
+  await deleteObjectsQuietly(storageKeys);
   res.status(204).end();
 });
 
