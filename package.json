@@ -14,7 +14,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "files:to-s3": "tsx src/scripts/files-to-s3.ts",
     "files:cleanup": "tsx src/scripts/files-cleanup.ts",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "test:rubric-ai": "tsx test/rubric-ai.smoke.ts"
   },
   "repository": {
     "type": "git",
@@ -28,8 +29,10 @@
   },
   "homepage": "https://github.com/YwThammatorn/HWAI-backend#readme",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
     "@aws-sdk/client-s3": "^3.1163.0",
     "@aws-sdk/lib-storage": "^3.1163.0",
+    "@google/genai": "^3.9.0",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "compression": "^1.8.2",

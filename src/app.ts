@@ -20,6 +20,7 @@ import { rubricToolsRouter } from "./routes/rubric-tools.js";
 import { gradingAssignmentsRouter } from "./routes/grading-assignments.js";
 import { auditLogsRouter } from "./routes/audit-logs.js";
 import { filesRouter } from "./routes/files.js";
+import { rubricAiRouter } from "./routes/rubric-ai.js";
 
 export function createApp() {
   const app = express();
@@ -64,6 +65,7 @@ export function createApp() {
     studentGroupsRouter,
     courseStaffRouter,
     rubricToolsRouter,
+    rubricAiRouter,
     gradingAssignmentsRouter,
     auditLogsRouter,
   );

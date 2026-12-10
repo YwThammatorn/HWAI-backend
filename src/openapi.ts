@@ -18,6 +18,7 @@ import { groupCreate, groupUpdate } from "./routes/student-groups.js";
 import { MAX_FILE_BYTES } from "./routes/files.js";
 import { cloCreate, cloUpdate, sectionRoleCreate } from "./routes/course-staff.js";
 import { calibrationRunPut, libraryEntryCreate, libraryEntryUpdate } from "./routes/rubric-tools.js";
+import { suggestRequest } from "./routes/rubric-ai.js";
 import { demoLoginBody, googleLoginBody } from "./routes/auth.js";
 import { gradingAssignmentCreate, gradingAssignmentUpdate } from "./routes/grading-assignments.js";
 
@@ -270,6 +271,13 @@ const examples = {
     criteria: [{ id: "c1", name: "ความถูกต้อง", description: "", maxPoints: 10, weight: 100, levels: [{ label: "ดี", description: "" }], cloIds: ["clo-mock-1"] }],
   },
   libraryEntryUpdate: { name: "เกณฑ์แบบฝึกหัด Python (ปี 2569)" },
+  rubricAiSuggest: {
+    brief: "Lab 3: เขียนฟังก์ชัน Python หาค่าเฉลี่ยและค่ามัธยฐานของลิสต์ พร้อม unit test",
+    lang: "th",
+    levelLabels: ["ดีเยี่ยม", "ดี", "พอใช้", "ต้องปรับปรุง"],
+    totalPoints: 100,
+    attachments: [],
+  },
   calibrationRunPut: {
     assignmentId: "a-mock-1",
     createdAt: "2026-10-12T09:00:00.000Z",
@@ -621,6 +629,24 @@ export const openapiSpec = {
     "/rubric-library/{id}": {
       patch: op("Rubric tools", { summary: "เปลี่ยนชื่อ", params: [id], body: body(json(libraryEntryUpdate), examples.libraryEntryUpdate), res: ok(ref("RubricLibraryEntry")), errors: { ...V400, ...N404 } }),
       delete: op("Rubric tools", { summary: "ลบออกจากคลัง", params: [id], res: noContent, errors: N404 }),
+    },
+    "/rubric-ai/suggest": {
+      post: op("Rubric tools", {
+        summary: "AI ช่วยสร้างเกณฑ์: AI (Gemini หรือ Claude ตาม AI_PROVIDER) ร่าง rubric จากคำอธิบายงานและไฟล์แนบ (PDF / รูป / ไฟล์ข้อความ) — ไม่บันทึกอะไร",
+        body: body(json(suggestRequest), examples.rubricAiSuggest),
+        res: ok({
+          type: "object",
+          properties: {
+            criteria: { type: "array", items: { type: "object", properties: { name: { type: "string" }, description: { type: "string" }, points: { type: "integer" }, levels: { type: "array", items: { type: "object", properties: { label: { type: "string" }, description: { type: "string" } } } } } } },
+            note: { type: "string" },
+            provider: { type: "string", enum: ["gemini", "anthropic"] },
+            model: { type: "string" },
+            filesRead: { type: "array", items: { type: "string" } },
+            filesSkipped: { type: "array", items: { type: "object", properties: { name: { type: "string" }, reason: { type: "string", enum: ["not_found", "unsupported_type", "too_large"] } } } },
+          },
+        }),
+        errors: { ...V400, "422": "AI อ่านคำอธิบาย / ไฟล์ไม่ได้ หรือปฏิเสธคำขอ", "429": "AI ไม่ว่าง", "502": "AI ตอบผิดพลาด", "503": "ยังไม่ได้ตั้งค่า AI (GEMINI_API_KEY / ANTHROPIC_API_KEY) หรือเชื่อมต่อไม่ได้" },
+      }),
     },
     "/calibration-runs": {
       get: op("Rubric tools", {
